@@ -3,7 +3,22 @@
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render, screen } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { createGame, gameReducer, type GameMachineState } from '../game/gameMachine';
 import { PhaseHeader } from './PhaseHeader';
+
+function createLobby(): GameMachineState {
+  return createGame({
+    nickname: 'Player',
+    avatarId: 'human_1',
+    consent: false,
+    seed: 7,
+    startedAt: 10_000,
+  });
+}
+
+function createIntro(): GameMachineState {
+  return gameReducer(createLobby(), { type: 'ADVANCE', at: 10_000 });
+}
 
 afterEach(() => {
   cleanup();
@@ -14,14 +29,7 @@ describe('PhaseHeader', () => {
   it('renders and advances a tabular countdown from the phase deadline', () => {
     vi.useFakeTimers();
     vi.setSystemTime(10_000);
-    render(
-      <PhaseHeader
-        phase="intro"
-        timing={{ phaseStartedAt: 10_000, phaseEndsAt: 40_000, elapsedMs: 10_000 }}
-        active
-        phaseComplete={false}
-      />,
-    );
+    render(<PhaseHeader game={createIntro()} />);
 
     expect(screen.getByRole('timer', { name: '剩余时间' })).toHaveTextContent('00:30');
     act(() => vi.advanceTimersByTime(1_000));
@@ -29,33 +37,28 @@ describe('PhaseHeader', () => {
   });
 
   it('renders a phase status instead of a fabricated timer without a deadline', () => {
-    render(
-      <PhaseHeader
-        phase="lobby"
-        timing={{ phaseStartedAt: 10_000, elapsedMs: 0 }}
-        active
-        phaseComplete={false}
-      />,
-    );
+    render(<PhaseHeader game={createLobby()} />);
 
     expect(screen.queryByRole('timer')).not.toBeInTheDocument();
-    expect(screen.getByText('进行中')).toBeInTheDocument();
+    expect(screen.getByText('等待开始')).toBeInTheDocument();
+    expect(screen.getByText('准备中')).toBeInTheDocument();
   });
 
   it('clears the countdown as soon as a submitted phase becomes complete', () => {
     vi.useFakeTimers();
     vi.setSystemTime(10_000);
-    const timing = { phaseStartedAt: 10_000, phaseEndsAt: 40_000, elapsedMs: 10_000 };
-    const { rerender } = render(
-      <PhaseHeader phase="intro" timing={timing} active phaseComplete={false} />,
-    );
+    const intro = createIntro();
+    const { rerender } = render(<PhaseHeader game={intro} />);
 
     expect(screen.getByRole('timer', { name: '剩余时间' })).toBeInTheDocument();
     expect(vi.getTimerCount()).toBe(1);
 
-    rerender(
-      <PhaseHeader phase="intro" timing={timing} active={false} phaseComplete />,
-    );
+    const submitted = gameReducer(intro, {
+      type: 'SUBMIT_INTRO',
+      text: 'hello everyone',
+      at: 11_000,
+    });
+    rerender(<PhaseHeader game={submitted} />);
 
     expect(screen.queryByRole('timer')).not.toBeInTheDocument();
     expect(screen.getByText('可继续')).toBeInTheDocument();
@@ -66,15 +69,8 @@ describe('PhaseHeader', () => {
 
   it('stops its interval when the deadline reaches zero', () => {
     vi.useFakeTimers();
-    vi.setSystemTime(10_000);
-    render(
-      <PhaseHeader
-        phase="intro"
-        timing={{ phaseStartedAt: 10_000, phaseEndsAt: 11_000, elapsedMs: 10_000 }}
-        active
-        phaseComplete={false}
-      />,
-    );
+    vi.setSystemTime(39_000);
+    render(<PhaseHeader game={createIntro()} />);
 
     expect(vi.getTimerCount()).toBe(1);
     act(() => vi.advanceTimersByTime(1_000));

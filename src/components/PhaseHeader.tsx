@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
-import type { GameTiming, Phase } from '../game/types';
+import { canAdvance, type GameMachineState } from '../game/gameMachine';
+import type { Phase } from '../game/types';
 
 const PHASE_LABELS: Record<Phase, string> = {
   lobby: '等待就绪',
@@ -12,11 +13,37 @@ const PHASE_LABELS: Record<Phase, string> = {
   settlement: '本局结算',
 };
 
-interface PhaseHeaderProps {
-  phase: Phase;
-  timing: GameTiming;
-  active: boolean;
-  phaseComplete: boolean;
+const TIMED_DECISION_PHASES = new Set<Phase>([
+  'intro',
+  'question1',
+  'question2',
+  'task',
+  'vote',
+]);
+
+type PhaseDisplay =
+  | { kind: 'countdown'; deadline: number }
+  | { kind: 'complete' }
+  | { kind: 'status'; label: string; detail?: string };
+
+function derivePhaseDisplay(game: GameMachineState): PhaseDisplay {
+  switch (game.phase) {
+    case 'lobby':
+      return { kind: 'status', label: '等待开始', detail: '准备中' };
+    case 'reveal':
+      return { kind: 'status', label: '身份揭晓中' };
+    case 'settlement':
+      return { kind: 'status', label: '对局已完成' };
+    default: {
+      const deadline = game.timing.phaseEndsAt;
+      if (!TIMED_DECISION_PHASES.has(game.phase) || deadline === undefined) {
+        return { kind: 'status', label: '进行中' };
+      }
+      return canAdvance(game)
+        ? { kind: 'complete' }
+        : { kind: 'countdown', deadline };
+    }
+  }
 }
 
 function formatRemainingTime(seconds: number): string {
@@ -25,12 +52,13 @@ function formatRemainingTime(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
 
-export function PhaseHeader({ phase, timing, active, phaseComplete }: PhaseHeaderProps) {
+export function PhaseHeader({ game }: { game: GameMachineState }) {
   const [now, setNow] = useState(() => Date.now());
+  const display = derivePhaseDisplay(game);
+  const deadline = display.kind === 'countdown' ? display.deadline : undefined;
 
   useEffect(() => {
-    const deadline = timing.phaseEndsAt;
-    if (!active || phaseComplete || deadline === undefined) return;
+    if (deadline === undefined) return;
 
     const current = Date.now();
     setNow(current);
@@ -48,21 +76,19 @@ export function PhaseHeader({ phase, timing, active, phaseComplete }: PhaseHeade
     return () => {
       if (timer !== undefined) window.clearInterval(timer);
     };
-  }, [active, phase, phaseComplete, timing.phaseEndsAt]);
+  }, [deadline, game.phase]);
 
-  const remainingSeconds = timing.phaseEndsAt === undefined
-    ? undefined
-    : Math.ceil(Math.max(0, timing.phaseEndsAt - now) / 1_000);
+  const remainingSeconds = Math.ceil(Math.max(0, (deadline ?? now) - now) / 1_000);
 
   return (
     <header className="phase-header">
       <div>
         <p>当前阶段</p>
-        <h2>{PHASE_LABELS[phase]}</h2>
+        <h2>{PHASE_LABELS[game.phase]}</h2>
       </div>
-      {phaseComplete ? (
+      {display.kind === 'complete' ? (
         <p className="phase-status">阶段状态 <span>已完成</span> <strong>可继续</strong></p>
-      ) : active && remainingSeconds !== undefined ? (
+      ) : display.kind === 'countdown' ? (
         <p className="phase-clock">
           <span>剩余时间</span>
           <time
@@ -74,7 +100,10 @@ export function PhaseHeader({ phase, timing, active, phaseComplete }: PhaseHeade
           </time>
         </p>
       ) : (
-        <p className="phase-status">阶段状态 <strong>{active ? '进行中' : '等待中'}</strong></p>
+        <p className="phase-status">
+          阶段状态 <span>{display.label}</span>
+          {display.detail ? <> <strong>{display.detail}</strong></> : null}
+        </p>
       )}
     </header>
   );

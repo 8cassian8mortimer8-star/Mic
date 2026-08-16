@@ -83,7 +83,7 @@ function enterIntro(app: ReactElement) {
   fireEvent.click(screen.getByRole('button', { name: '开始游戏' }));
 }
 
-function playFromLobbyToSettlement() {
+function playFromLobbyToReveal() {
   fireEvent.change(screen.getByRole('textbox', { name: '玩家昵称' }), {
     target: { value: '小明' },
   });
@@ -112,12 +112,45 @@ function playFromLobbyToSettlement() {
   fireEvent.click(screen.getAllByRole('radio', { name: /^投票给：/ })[0]);
   fireEvent.click(screen.getByRole('button', { name: '确认投票' }));
   fireEvent.click(screen.getByRole('button', { name: '开始揭晓' }));
+}
+
+function playFromLobbyToSettlement() {
+  playFromLobbyToReveal();
   fireEvent.click(screen.getByRole('button', { name: '跳过揭晓' }));
 
   expect(screen.getAllByRole('heading', { name: '本局结算' })).not.toHaveLength(0);
 }
 
 describe('App', () => {
+  it('derives an explicit waiting status for the lobby', () => {
+    render(<App storage={new InspectableStorage()} />);
+    fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
+    fireEvent.change(screen.getByRole('textbox', { name: '玩家昵称' }), {
+      target: { value: '小明' },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '加入对局' }));
+
+    expect(screen.getByText('等待开始')).toBeInTheDocument();
+    expect(screen.getByText('准备中')).toBeInTheDocument();
+  });
+
+  it('keeps reveal in progress even though the result already exists', () => {
+    render(<App storage={new InspectableStorage()} />);
+    fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
+    playFromLobbyToReveal();
+
+    expect(screen.getByText('身份揭晓中')).toBeInTheDocument();
+    expect(screen.queryByText('可继续')).not.toBeInTheDocument();
+  });
+
+  it('derives a completed status for settlement', () => {
+    render(<App storage={new InspectableStorage()} />);
+    fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
+    playFromLobbyToSettlement();
+
+    expect(screen.getByText('对局已完成')).toBeInTheDocument();
+  });
+
   it('falls back to memory when the browser localStorage getter throws', () => {
     const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
     Object.defineProperty(window, 'localStorage', {
