@@ -11,6 +11,7 @@ async function tabTo(page: Page, target: Locator) {
 async function activateButton(page: Page, name: string | RegExp) {
   const button = page.getByRole('button', { name }).first();
   await expect(button).toBeVisible();
+  await expect(button).toBeEnabled();
   await tabTo(page, button);
   await expect(button).toBeFocused();
   await page.keyboard.press('Enter');
@@ -18,6 +19,7 @@ async function activateButton(page: Page, name: string | RegExp) {
 
 async function chooseRadio(page: Page, name: string | RegExp) {
   const radio = page.getByRole('radio', { name }).first();
+  await expect(radio).toBeEnabled();
   await tabTo(page, radio);
   await page.keyboard.press('Space');
   await expect(radio).toBeChecked();

@@ -29,9 +29,27 @@ function aiSeatIndex(state: GameMachineState, excludedSeatId?: string): number {
   return state.seats.findIndex((seat) => !seat.isHuman && seat.id !== excludedSeatId);
 }
 
+function resolvePendingAi(state: GameMachineState): GameMachineState {
+  let next = state;
+  for (const turn of state.aiTurns.filter((candidate) => candidate.status === 'pending')) {
+    next = gameReducer(next, {
+      type: 'RESOLVE_AI_RESPONSE',
+      requestId: turn.id,
+      output: {
+        text: `engine ${turn.purpose} ${turn.seatId}`,
+        delayMs: 800,
+        ...(turn.purpose === 'vote' ? { voteFor: turn.candidateSeatIds![0] } : {}),
+      },
+      at: Math.max(next.startedAt + 800, turn.requestedAt + 800),
+    });
+  }
+  return next;
+}
+
 function playToQuestionOne(seed = 7): GameMachineState {
   let state = advance(createLobby(seed), 1);
   state = gameReducer(state, { type: 'SUBMIT_INTRO', text: 'hello everyone', at: state.startedAt + 10 });
+  state = resolvePendingAi(state);
   return advance(state, 20);
 }
 
@@ -44,11 +62,12 @@ function answerProbe(state: GameMachineState): GameMachineState {
     at: state.startedAt + 40,
   });
   next = gameReducer(next, { type: 'SUBMIT_PROBE_ANSWER', at: state.startedAt + 50 });
+  next = resolvePendingAi(next);
   return gameReducer(next, { type: 'SELECT_TAG', tag: 'natural', at: state.startedAt + 60 });
 }
 
 function playToQuestionTwo(seed = 7): GameMachineState {
-  return advance(answerProbe(playToQuestionOne(seed)), 70);
+  return resolvePendingAi(advance(answerProbe(playToQuestionOne(seed)), 70));
 }
 
 function playToTask(seed = 7): GameMachineState {
@@ -64,6 +83,7 @@ function playToTask(seed = 7): GameMachineState {
 function playToVote(seed = 7): GameMachineState {
   let state = playToTask(seed);
   state = gameReducer(state, { type: 'SUBMIT_TASK', text: 'my creative task answer', at: state.startedAt + 100 });
+  state = resolvePendingAi(state);
   return advance(state, 110);
 }
 
@@ -74,6 +94,33 @@ function illegalWithoutMutation(state: GameMachineState, action: GameMachineActi
 }
 
 describe('game machine', () => {
+  it('queues persona work and only adds the typed engine output after RESOLVE_AI_RESPONSE', () => {
+    let state = advance(createLobby(), 1);
+    state = gameReducer(state, {
+      type: 'SUBMIT_INTRO',
+      text: 'human first',
+      at: state.startedAt + 10,
+    });
+
+    expect(state.messages).toHaveLength(1);
+    expect(state.aiTurns.filter((turn) => turn.status === 'pending')).toHaveLength(5);
+    expect(canAdvance(state)).toBe(false);
+
+    const pending = state.aiTurns.find((turn) => turn.status === 'pending')!;
+    state = gameReducer(state, {
+      type: 'RESOLVE_AI_RESPONSE',
+      requestId: pending.id,
+      output: { text: '来自引擎的回答', delayMs: 800 },
+      at: state.startedAt + 810,
+    });
+
+    expect(state.messages.at(-1)).toMatchObject({ seatId: pending.seatId, text: '来自引擎的回答' });
+    expect(state.aiTurns.find((turn) => turn.id === pending.id)).toMatchObject({
+      status: 'resolved',
+      degraded: false,
+    });
+  });
+
   it('creates one human among six deterministic seats and rejects voting outside vote phase', () => {
     const state = createLobby();
 
@@ -90,6 +137,8 @@ describe('game machine', () => {
     state = advance(state, 1);
     expect(state.phase).toBe('intro');
     state = gameReducer(state, { type: 'SUBMIT_INTRO', text: 'hello everyone', at: state.startedAt + 10 });
+    expect(state.messages).toHaveLength(1);
+    state = resolvePendingAi(state);
     expect(state.messages).toHaveLength(6);
     expect(state.messages.filter((message) => message.seatId === state.humanSeatId)).toHaveLength(1);
     const introAiAuthors = state.messages
@@ -114,6 +163,8 @@ describe('game machine', () => {
     state = advance(state, 70);
     expect(state.phase).toBe('question2');
     expect(state.questionerSeatId).toBeTruthy();
+    expect(state.messages.slice(beforeQuestionMessages)).toHaveLength(0);
+    state = resolvePendingAi(state);
     const questionMessages = state.messages.slice(beforeQuestionMessages);
     expect(questionMessages).toHaveLength(1);
     expect(questionMessages[0].seatId).toBe(state.questionerSeatId);
@@ -124,6 +175,7 @@ describe('game machine', () => {
     expect(state.phase).toBe('task');
     const beforeTaskMessages = state.messages.length;
     state = gameReducer(state, { type: 'SUBMIT_TASK', text: 'my task', at: state.startedAt + 100 });
+    state = resolvePendingAi(state);
     expect(state.messages.slice(beforeTaskMessages).map((message) => message.seatId).sort()).toEqual(
       state.seats.map((seat) => seat.id).sort(),
     );
@@ -133,11 +185,18 @@ describe('game machine', () => {
     const bestAiId = rankBestDisguisedAi({
       candidates: state.seats
         .filter((seat) => !seat.isHuman)
-        .map((seat) => ({ id: seat.id, suspicion: state.suspicion[seat.id] })),
+        .map((seat) => ({
+          id: seat.id,
+          suspicion: state.suspicion[seat.id],
+          baseDisguiseStrength: seat.persona!.baseDisguiseStrength,
+          answerPerformance: state.answerPerformance[seat.id],
+          playerTag: seat.id === state.selectedTargetSeatId ? state.selectedTag : undefined,
+        })),
     });
     const bestAiIndex = state.seats.findIndex((seat) => seat.id === bestAiId);
     const beforeVoteMessages = state.messages.length;
     state = gameReducer(state, { type: 'CAST_VOTE', seatId: bestAiIndex, at: state.startedAt + 120 });
+    state = resolvePendingAi(state);
     expect(state.messages.slice(beforeVoteMessages).map((message) => message.seatId).sort()).toEqual(
       state.seats.filter((seat) => !seat.isHuman).map((seat) => seat.id).sort(),
     );
@@ -159,13 +218,29 @@ describe('game machine', () => {
     state = gameReducer(state, { type: 'SELECT_TARGET', seatId: targetIndex });
     const before = state.messages;
 
-    const answered = gameReducer(state, { type: 'SUBMIT_PROBE_ANSWER' });
+    const queued = gameReducer(state, { type: 'SUBMIT_PROBE_ANSWER' });
+    expect(queued.messages).toHaveLength(before.length);
+    const answered = resolvePendingAi(queued);
     const added = answered.messages.slice(before.length);
 
     expect(added).toHaveLength(1);
     expect(added[0].seatId).toBe(targetId);
     expect(answered.submissions.probe).toBe(added[0].text);
     expect(added.some((message) => message.seatId === state.humanSeatId)).toBe(false);
+  });
+
+  it('does not queue a duplicate probe response when timeout fires while the engine is pending', () => {
+    let state = playToQuestionOne();
+    state = gameReducer(state, { type: 'DRAW_PROBE' });
+    state = gameReducer(state, { type: 'SELECT_PROBE', probeId: state.offeredProbeIds[0] });
+    state = gameReducer(state, { type: 'SELECT_TARGET', seatId: aiSeatIndex(state) });
+    state = gameReducer(state, { type: 'SUBMIT_PROBE_ANSWER' });
+    const pendingIds = state.aiTurns.filter((turn) => turn.status === 'pending').map((turn) => turn.id);
+
+    const timedOut = gameReducer(state, { type: 'TIMEOUT' });
+
+    expect(timedOut.aiTurns.filter((turn) => turn.status === 'pending').map((turn) => turn.id)).toEqual(pendingIds);
+    expect(timedOut.selectedTag).toBe('neutral');
   });
 
   it('draws three deterministic probes without replacement and only accepts an offered probe', () => {
@@ -204,7 +279,7 @@ describe('game machine', () => {
     const question2 = playToQuestionTwo();
     const task = playToTask();
     const vote = playToVote();
-    const voted = gameReducer(vote, { type: 'CAST_VOTE', seatId: aiSeatIndex(vote) });
+    const voted = resolvePendingAi(gameReducer(vote, { type: 'CAST_VOTE', seatId: aiSeatIndex(vote) }));
     const reveal = advance(voted, 130);
     const settlement = advance(reveal, 140);
     const incompleteStates: GameMachineState[] = [
@@ -244,10 +319,17 @@ describe('game machine', () => {
     let state = playToVote();
     const aiSeats = state.seats.filter((seat) => !seat.isHuman);
     const bestAiId = rankBestDisguisedAi({
-      candidates: aiSeats.map((seat) => ({ id: seat.id, suspicion: state.suspicion[seat.id] })),
+      candidates: aiSeats.map((seat) => ({
+        id: seat.id,
+        suspicion: state.suspicion[seat.id],
+        baseDisguiseStrength: seat.persona!.baseDisguiseStrength,
+        answerPerformance: state.answerPerformance[seat.id],
+        playerTag: seat.id === state.selectedTargetSeatId ? state.selectedTag : undefined,
+      })),
     });
     const bestAiIndex = state.seats.findIndex((seat) => seat.id === bestAiId);
     state = gameReducer(state, { type: 'CAST_VOTE', seatId: bestAiIndex });
+    state = resolvePendingAi(state);
 
     expect(aiSeats.map((seat) => seat.id).filter((seatId) => seatId in state.votes).sort())
       .toEqual(aiSeats.map((seat) => seat.id).sort());
@@ -266,9 +348,48 @@ describe('game machine', () => {
     expect(state.result?.finalScore).toBe(expectedScore.total);
   });
 
+  it('lets the player tag change the best AI and therefore the 30-point identification result', () => {
+    const base = playToVote(31);
+    const aiSeats = base.seats.filter((seat) => !seat.isHuman);
+    const taggedSeat = aiSeats[0];
+    const challenger = aiSeats[1];
+    const prepared: GameMachineState = {
+      ...base,
+      selectedTargetSeatId: taggedSeat.id,
+      suspicion: Object.fromEntries(base.seats.map((seat) => [seat.id, 0])),
+      answerPerformance: Object.fromEntries(aiSeats.map((seat) => [seat.id, 0])),
+      seats: base.seats.map((seat) => seat.isHuman ? seat : {
+        ...seat,
+        persona: {
+          ...seat.persona!,
+          baseDisguiseStrength: seat.id === taggedSeat.id ? 7 : seat.id === challenger.id ? 9 : -20,
+        },
+      }) as GameMachineState['seats'],
+    };
+
+    function revealForTag(tag: string) {
+      let state: GameMachineState = { ...prepared, selectedTag: tag, tags: [tag] };
+      state = gameReducer(state, {
+        type: 'CAST_VOTE',
+        seatId: state.seats.findIndex((seat) => seat.id === taggedSeat.id),
+      });
+      state = resolvePendingAi(state);
+      return advance(state, 130);
+    }
+
+    const natural = revealForTag('natural');
+    const scripted = revealForTag('scripted');
+
+    expect(natural.bestDisguisedAiId).toBe(taggedSeat.id);
+    expect(scripted.bestDisguisedAiId).toBe(challenger.id);
+    expect(natural.scoreBreakdown!.identification - scripted.scoreBreakdown!.identification).toBe(30);
+    expect(natural.result!.finalScore - scripted.result!.finalScore).toBe(30);
+  });
+
   it('uses quick replies and neutral defaults for intro, question1, question2, task, and vote timeouts', () => {
     let intro = advance(createLobby(9));
     intro = gameReducer(intro, { type: 'TIMEOUT' });
+    intro = resolvePendingAi(intro);
     expect(intro.messages).toHaveLength(6);
     expect(intro.messages.filter((message) => message.seatId === intro.humanSeatId)).toHaveLength(1);
     expect(canAdvance(intro)).toBe(true);
@@ -276,6 +397,7 @@ describe('game machine', () => {
     let questionOne = advance(intro);
     const beforeProbeTimeout = questionOne.messages.length;
     questionOne = gameReducer(questionOne, { type: 'TIMEOUT' });
+    questionOne = resolvePendingAi(questionOne);
     expect(questionOne.offeredProbeIds).toHaveLength(3);
     expect(questionOne.selectedProbeId).toBe(questionOne.offeredProbeIds[0]);
     expect(questionOne.selectedTag).toBe('neutral');
@@ -291,6 +413,7 @@ describe('game machine', () => {
 
     let task = advance(questionTwo, 90);
     task = gameReducer(task, { type: 'TIMEOUT' });
+    task = resolvePendingAi(task);
     expect(task.submissions.task).toBeTruthy();
     expect(task.messages.slice(-6).map((message) => message.seatId).sort())
       .toEqual(task.seats.map((seat) => seat.id).sort());
@@ -298,6 +421,7 @@ describe('game machine', () => {
 
     let vote = advance(task, 110);
     vote = gameReducer(vote, { type: 'TIMEOUT' });
+    vote = resolvePendingAi(vote);
     expect(vote.votes[vote.humanSeatId]).toBe(vote.seats.find((seat) => !seat.isHuman)?.id);
     expect(vote.seats.filter((seat) => !seat.isHuman).every((seat) => seat.id in vote.votes)).toBe(true);
     expect(canAdvance(vote)).toBe(true);
@@ -310,7 +434,7 @@ describe('game machine', () => {
     const question2 = playToQuestionTwo();
     const task = playToTask();
     const vote = playToVote();
-    const voted = gameReducer(vote, { type: 'CAST_VOTE', seatId: aiSeatIndex(vote) });
+    const voted = resolvePendingAi(gameReducer(vote, { type: 'CAST_VOTE', seatId: aiSeatIndex(vote) }));
     const reveal = advance(voted, 130);
     const settlement = advance(reveal, 140);
 
@@ -375,10 +499,19 @@ describe('game machine', () => {
     expect(restored.offeredProbeIds).toEqual([]);
     expect(() => gameReducer(restored, { type: 'SELECT_PROBE', probeId: probes[0].id })).toThrow(/offered probe/i);
 
-    const timedOut = gameReducer(restored, { type: 'TIMEOUT' });
+    const timedOut = resolvePendingAi(gameReducer(restored, { type: 'TIMEOUT' }));
     expect(timedOut.offeredProbeIds).toHaveLength(3);
     expect(timedOut.selectedProbeId).toBe(timedOut.offeredProbeIds[0]);
     expect(canAdvance(timedOut)).toBe(true);
+  });
+
+  it('rejects a malformed pending AI request that cannot be resumed safely', () => {
+    let state = advance(createLobby(), 1);
+    state = gameReducer(state, { type: 'SUBMIT_INTRO', text: 'hello' });
+    const snapshot = toSnapshot(state);
+    snapshot.state.aiTurns![0] = { ...snapshot.state.aiTurns![0], seatId: 'missing-seat' };
+
+    expect(() => restoreSnapshot(snapshot)).toThrow(/invalid game snapshot/i);
   });
 
   it('restores through the reducer and reset starts a fresh lobby with the same config', () => {

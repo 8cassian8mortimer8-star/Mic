@@ -2,13 +2,13 @@
 
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
-import type { ReactElement } from 'react';
+import type { ComponentProps, ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { StorageLike } from './data/playerDataStore';
 import { quickReplies } from './game/content';
 import { createGame, gameReducer, toSnapshot } from './game/gameMachine';
-import { PersonaEngine, type PersonaOutput } from './game/personaEngine';
+import { PersonaEngine, type PersonaOutput, type PersonaRequest } from './game/personaEngine';
 import type { AudioEngine, AudioEvent } from './audio/audioEngine';
 
 afterEach(() => {
@@ -61,17 +61,54 @@ class RecordingAudioEngine implements AudioEngine {
 }
 
 class DeferredPersonaEngine extends PersonaEngine {
-  private resolveOutput?: (output: PersonaOutput) => void;
+  private readonly resolvers: Array<(output: PersonaOutput) => void> = [];
 
   override generate(): Promise<PersonaOutput> {
     return new Promise((resolve) => {
-      this.resolveOutput = resolve;
+      this.resolvers.push(resolve);
     });
   }
 
-  resolve() {
-    this.resolveOutput?.({ text: '完成', delayMs: 0 });
+  resolveAll() {
+    for (const resolve of this.resolvers.splice(0)) {
+      resolve({ text: '引擎完成', delayMs: 800 });
+    }
   }
+}
+
+class RecordingPersonaEngine extends PersonaEngine {
+  readonly requests: PersonaRequest[] = [];
+
+  override async generate(request: PersonaRequest): Promise<PersonaOutput> {
+    this.requests.push(request);
+    return { text: `引擎真实输出-${request.personaId}`, delayMs: 800 };
+  }
+}
+
+class ControlledPersonaDelay {
+  readonly delays: number[] = [];
+  private readonly resolvers: Array<() => void> = [];
+
+  readonly wait = (delayMs: number) => {
+    this.delays.push(delayMs);
+    return new Promise<void>((resolve) => this.resolvers.push(resolve));
+  };
+
+  resolveAll() {
+    for (const resolve of this.resolvers.splice(0)) resolve();
+  }
+}
+
+const immediatePersonaDelay = async () => undefined;
+
+function TestApp(props: ComponentProps<typeof App>) {
+  return <App personaDelay={immediatePersonaDelay} {...props} />;
+}
+
+async function flushPersonaWork() {
+  await act(async () => {
+    for (let index = 0; index < 12; index += 1) await Promise.resolve();
+  });
 }
 
 function enterIntro(app: ReactElement) {
@@ -84,7 +121,7 @@ function enterIntro(app: ReactElement) {
   fireEvent.click(screen.getByRole('button', { name: '开始游戏' }));
 }
 
-function playFromLobbyToReveal() {
+async function playFromLobbyToReveal() {
   fireEvent.change(screen.getByRole('textbox', { name: '玩家昵称' }), {
     target: { value: '小明' },
   });
@@ -93,14 +130,17 @@ function playFromLobbyToReveal() {
 
   fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
   fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
+  await flushPersonaWork();
   fireEvent.click(screen.getByRole('button', { name: '进入探测' }));
 
   fireEvent.click(screen.getByRole('button', { name: '抽取问题' }));
   fireEvent.click(screen.getAllByRole('radio', { name: /^问题：/ })[0]);
   fireEvent.click(screen.getAllByRole('radio', { name: /^目标：/ })[0]);
   fireEvent.click(screen.getByRole('button', { name: '发送探测' }));
+  await flushPersonaWork();
   fireEvent.click(screen.getByRole('radio', { name: '印象：自然' }));
   fireEvent.click(screen.getByRole('button', { name: '进入追问' }));
+  await flushPersonaWork();
 
   fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
   fireEvent.click(screen.getByRole('button', { name: '提交回答' }));
@@ -108,15 +148,17 @@ function playFromLobbyToReveal() {
 
   fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
   fireEvent.click(screen.getByRole('button', { name: '提交任务' }));
+  await flushPersonaWork();
   fireEvent.click(screen.getByRole('button', { name: '进入投票' }));
 
   fireEvent.click(screen.getAllByRole('radio', { name: /^投票给：/ })[0]);
   fireEvent.click(screen.getByRole('button', { name: '确认投票' }));
+  await flushPersonaWork();
   fireEvent.click(screen.getByRole('button', { name: '开始揭晓' }));
 }
 
-function playFromLobbyToSettlement() {
-  playFromLobbyToReveal();
+async function playFromLobbyToSettlement() {
+  await playFromLobbyToReveal();
   fireEvent.click(screen.getByRole('button', { name: '跳过揭晓' }));
 
   expect(screen.getAllByRole('heading', { name: '本局结算' })).not.toHaveLength(0);
@@ -134,7 +176,7 @@ describe('App', () => {
     }), { type: 'ADVANCE', at: 1_001 });
     storage.setItem('whos-real:player-session:v1', JSON.stringify(toSnapshot(storeGame)));
 
-    render(<App storage={storage} />);
+    render(<TestApp storage={storage} />);
 
     expect(screen.getByRole('heading', { name: '发现未完成对局' })).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '继续对局' }));
@@ -149,7 +191,7 @@ describe('App', () => {
     }), { type: 'ADVANCE', at: 1_001 });
     storage.setItem('whos-real:player-session:v1', JSON.stringify(toSnapshot(unfinished)));
 
-    render(<App storage={storage} />);
+    render(<TestApp storage={storage} />);
     fireEvent.click(screen.getByRole('button', { name: '重新开始' }));
 
     expect(storage.values.size).toBe(0);
@@ -160,7 +202,7 @@ describe('App', () => {
     const storage = new InspectableStorage();
     storage.setItem('whos-real:player-session:v1', JSON.stringify({ schemaVersion: 99 }));
 
-    render(<App storage={storage} />);
+    render(<TestApp storage={storage} />);
 
     expect(screen.getByRole('alert')).toHaveTextContent('无法读取设备上的保存数据');
     fireEvent.click(screen.getByRole('button', { name: '清除旧存档并开始新对局' }));
@@ -169,7 +211,7 @@ describe('App', () => {
   });
 
   it('derives an explicit waiting status for the lobby', () => {
-    render(<App storage={new InspectableStorage()} />);
+    render(<TestApp storage={new InspectableStorage()} />);
     fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
     fireEvent.change(screen.getByRole('textbox', { name: '玩家昵称' }), {
       target: { value: '小明' },
@@ -180,19 +222,19 @@ describe('App', () => {
     expect(screen.getByText('准备中')).toBeInTheDocument();
   });
 
-  it('keeps reveal in progress even though the result already exists', () => {
-    render(<App storage={new InspectableStorage()} />);
+  it('keeps reveal in progress even though the result already exists', async () => {
+    render(<TestApp storage={new InspectableStorage()} />);
     fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
-    playFromLobbyToReveal();
+    await playFromLobbyToReveal();
 
     expect(screen.getByText('身份揭晓中')).toBeInTheDocument();
     expect(screen.queryByText('可继续')).not.toBeInTheDocument();
   });
 
-  it('derives a completed status for settlement', () => {
-    render(<App storage={new InspectableStorage()} />);
+  it('derives a completed status for settlement', async () => {
+    render(<TestApp storage={new InspectableStorage()} />);
     fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
-    playFromLobbyToSettlement();
+    await playFromLobbyToSettlement();
 
     expect(screen.getByText('对局已完成')).toBeInTheDocument();
   });
@@ -207,7 +249,7 @@ describe('App', () => {
     });
 
     try {
-      render(<App />);
+      render(<TestApp />);
       fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
       expect(screen.getByRole('heading', { name: '游戏大厅' })).toBeInTheDocument();
     } finally {
@@ -215,7 +257,7 @@ describe('App', () => {
     }
   });
 
-  it('reports memory-only data through settlement when the localStorage getter throws', () => {
+  it('reports memory-only data through settlement when the localStorage getter throws', async () => {
     const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
     Object.defineProperty(window, 'localStorage', {
       configurable: true,
@@ -225,10 +267,10 @@ describe('App', () => {
     });
 
     try {
-      render(<App />);
+      render(<TestApp />);
       fireEvent.click(screen.getByRole('checkbox', { name: /保存游戏进度/ }));
       fireEvent.click(screen.getByRole('button', { name: '同意并继续' }));
-      playFromLobbyToSettlement();
+      await playFromLobbyToSettlement();
 
       expect(screen.queryByText('本局数据已保存在此设备。')).not.toBeInTheDocument();
       expect(screen.getByText('未能保存在此设备；本局数据仅保留在当前页面内存中。')).toBeInTheDocument();
@@ -244,7 +286,7 @@ describe('App', () => {
   it('recovers from a rejected persona response without blocking the game', async () => {
     const audio = new RecordingAudioEngine();
     enterIntro(
-      <App
+      <TestApp
         storage={new InspectableStorage()}
         personaEngine={new RejectingPersonaEngine()}
         audioEngine={audio}
@@ -263,7 +305,7 @@ describe('App', () => {
   it('keeps AI thinking audio active until persona generation completes', async () => {
     const audio = new RecordingAudioEngine();
     const persona = new DeferredPersonaEngine();
-    enterIntro(<App storage={new InspectableStorage()} personaEngine={persona} audioEngine={audio} />);
+    enterIntro(<TestApp storage={new InspectableStorage()} personaEngine={persona} audioEngine={audio} />);
 
     fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
     fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
@@ -271,17 +313,41 @@ describe('App', () => {
     expect(audio.stopped).not.toContain('ai:thinking');
 
     await act(async () => Promise.resolve());
-    persona.resolve();
+    persona.resolveAll();
     expect(await screen.findByText('AI 回应已加入对话')).toBeInTheDocument();
     expect(audio.stopped).toContain('ai:thinking');
+  });
+
+  it('keeps PersonaEngine output out of the dialogue until its delay resolves, then uses its context-aware content', async () => {
+    const persona = new RecordingPersonaEngine();
+    const delay = new ControlledPersonaDelay();
+    enterIntro(<App
+      storage={new InspectableStorage()}
+      personaEngine={persona}
+      personaDelay={delay.wait}
+    />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
+    await flushPersonaWork();
+
+    expect(delay.delays).toEqual([800, 800, 800, 800, 800]);
+    expect(screen.getByRole('log')).not.toHaveTextContent('引擎真实输出');
+    expect(persona.requests.every((request) => request.context.some((message) => message.seatId.includes('seat'))))
+      .toBe(true);
+
+    delay.resolveAll();
+    await flushPersonaWork();
+    expect(screen.getByRole('log')).toHaveTextContent('引擎真实输出');
   });
 
   it('dispatches phase deadlines and preserves current question and task replies', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
-    enterIntro(<App storage={new InspectableStorage()} />);
+    enterIntro(<TestApp storage={new InspectableStorage()} />);
 
     await act(async () => vi.advanceTimersByTime(30_000));
+    await flushPersonaWork();
     expect(screen.getByRole('status')).toHaveTextContent('回答已提交');
     expect(screen.getByRole('log')).not.toHaveTextContent('对话尚未开始');
     fireEvent.click(screen.getByRole('button', { name: '进入探测' }));
@@ -290,8 +356,10 @@ describe('App', () => {
     fireEvent.click(screen.getAllByRole('radio', { name: /^问题：/ })[0]);
     fireEvent.click(screen.getAllByRole('radio', { name: /^目标：/ })[0]);
     fireEvent.click(screen.getByRole('button', { name: '发送探测' }));
+    await flushPersonaWork();
     fireEvent.click(screen.getByRole('radio', { name: '印象：自然' }));
     fireEvent.click(screen.getByRole('button', { name: '进入追问' }));
+    await flushPersonaWork();
 
     fireEvent.change(screen.getByRole('textbox', { name: '你的回答' }), {
       target: { value: '保留这段草稿' },
@@ -306,20 +374,42 @@ describe('App', () => {
     expect(screen.getByRole('log')).toHaveTextContent(taskReply);
   });
 
-  it('resets the question draft before task and uses a task default when empty', async () => {
+  it('still applies the neutral tag deadline after a pending probe response resolves', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
-    enterIntro(<App storage={new InspectableStorage()} />);
-
+    enterIntro(<TestApp storage={new InspectableStorage()} />);
     fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
     fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
+    await flushPersonaWork();
     fireEvent.click(screen.getByRole('button', { name: '进入探测' }));
     fireEvent.click(screen.getByRole('button', { name: '抽取问题' }));
     fireEvent.click(screen.getAllByRole('radio', { name: /^问题：/ })[0]);
     fireEvent.click(screen.getAllByRole('radio', { name: /^目标：/ })[0]);
     fireEvent.click(screen.getByRole('button', { name: '发送探测' }));
+    await flushPersonaWork();
+
+    await act(async () => vi.advanceTimersByTime(45_000));
+
+    expect(screen.getByRole('button', { name: '进入追问' })).toBeEnabled();
+  });
+
+  it('resets the question draft before task and uses a task default when empty', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    enterIntro(<TestApp storage={new InspectableStorage()} />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
+    await flushPersonaWork();
+    fireEvent.click(screen.getByRole('button', { name: '进入探测' }));
+    fireEvent.click(screen.getByRole('button', { name: '抽取问题' }));
+    fireEvent.click(screen.getAllByRole('radio', { name: /^问题：/ })[0]);
+    fireEvent.click(screen.getAllByRole('radio', { name: /^目标：/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '发送探测' }));
+    await flushPersonaWork();
     fireEvent.click(screen.getByRole('radio', { name: '印象：自然' }));
     fireEvent.click(screen.getByRole('button', { name: '进入追问' }));
+    await flushPersonaWork();
 
     const questionReply = '只属于追问阶段的文字';
     fireEvent.change(screen.getByRole('textbox', { name: '你的回答' }), {
@@ -341,13 +431,13 @@ describe('App', () => {
   });
 
   it('explains that a deadline keeps current text and defaults only when empty', () => {
-    enterIntro(<App storage={new InspectableStorage()} />);
+    enterIntro(<TestApp storage={new InspectableStorage()} />);
 
     expect(screen.getByText('30 秒后提交当前内容；内容为空时采用默认快捷话术。')).toBeInTheDocument();
   });
 
   it('announces when AI dialogue is added after the intro', async () => {
-    render(<App storage={new InspectableStorage()} />);
+    render(<TestApp storage={new InspectableStorage()} />);
 
     fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
     fireEvent.change(screen.getByRole('textbox', { name: '玩家昵称' }), {
@@ -361,12 +451,12 @@ describe('App', () => {
     expect(await screen.findByText('AI 回应已加入对话')).toBeInTheDocument();
   });
 
-  it('plays from declined consent through vote without writing persistent storage', () => {
+  it('plays from declined consent through vote without writing persistent storage', async () => {
     vi.useFakeTimers();
     vi.setSystemTime(1_000);
     const storage = new InspectableStorage();
     const audio = new RecordingAudioEngine();
-    render(<App storage={storage} audioEngine={audio} />);
+    render(<TestApp storage={storage} audioEngine={audio} />);
 
     expect(screen.getByRole('checkbox', { name: /保存游戏进度/ })).not.toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
@@ -385,6 +475,7 @@ describe('App', () => {
     fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
     expect(screen.getByText(/\d+ \/ 80 字/)).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
+    await flushPersonaWork();
     fireEvent.click(screen.getByRole('button', { name: '进入探测' }));
 
     expect(screen.getByRole('heading', { name: '定向探测' })).toBeInTheDocument();
@@ -393,8 +484,10 @@ describe('App', () => {
     fireEvent.click(screen.getAllByRole('radio', { name: /^目标：/ })[0]);
     fireEvent.click(screen.getByRole('button', { name: '发送探测' }));
     expect(screen.getByRole('button', { name: '重新抽取问题' })).toBeDisabled();
+    await flushPersonaWork();
     fireEvent.click(screen.getByRole('radio', { name: '印象：自然' }));
     fireEvent.click(screen.getByRole('button', { name: '进入追问' }));
+    await flushPersonaWork();
 
     expect(screen.getByRole('heading', { name: '反向追问' })).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
@@ -404,6 +497,7 @@ describe('App', () => {
     expect(screen.getByRole('heading', { name: '共创任务' })).toBeInTheDocument();
     fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
     fireEvent.click(screen.getByRole('button', { name: '提交任务' }));
+    await flushPersonaWork();
     fireEvent.click(screen.getByRole('button', { name: '进入投票' }));
 
     expect(screen.getByRole('heading', { name: '最终投票' })).toBeInTheDocument();
@@ -414,6 +508,7 @@ describe('App', () => {
     expect(audio.played).toContain('vote:countdown');
     fireEvent.click(screen.getAllByRole('radio', { name: /^投票给：/ })[0]);
     fireEvent.click(screen.getByRole('button', { name: '确认投票' }));
+    await flushPersonaWork();
     expect(audio.stopped).toContain('vote:countdown');
 
     expect(screen.getByRole('heading', { name: '最终投票' })).toBeInTheDocument();

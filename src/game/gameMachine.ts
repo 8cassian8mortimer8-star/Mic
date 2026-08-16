@@ -1,4 +1,4 @@
-import { personaResponses, personas, probes, quickReplies, tasks } from './content';
+import { personas, probes, quickReplies, tasks } from './content';
 import type { PersonaOutput } from './personaEngine';
 import { createSeededRandom, saltSeed } from './random';
 import { calculateScore, rankBestDisguisedAi, scoreSuspicion, type ScoreBreakdown } from './scoring';
@@ -23,6 +23,32 @@ export interface ProfileReadyResult {
   aiRecognition: { correct: number; total: number };
 }
 
+export type AiTurnPurpose = 'intro' | 'probe' | 'question' | 'task' | 'vote';
+
+interface AiTurnBase {
+  id: string;
+  seatId: string;
+  personaId: string;
+  phase: Extract<Phase, 'intro' | 'question1' | 'question2' | 'task' | 'vote'>;
+  purpose: AiTurnPurpose;
+  requestedAt: number;
+  contextMessageCount: number;
+  candidateSeatIds?: string[];
+}
+
+export interface PendingAiTurn extends AiTurnBase {
+  status: 'pending';
+}
+
+export interface ResolvedAiTurn extends AiTurnBase {
+  status: 'resolved';
+  output: PersonaOutput;
+  resolvedAt: number;
+  degraded: boolean;
+}
+
+export type AiTurn = PendingAiTurn | ResolvedAiTurn;
+
 export interface GameMachineState extends GameState {
   startedAt: number;
   humanSeatId: string;
@@ -36,6 +62,8 @@ export interface GameMachineState extends GameState {
   selectedTaskId?: string;
   submissions: Partial<Record<'intro' | 'probe' | 'question' | 'task', string>>;
   suspicion: Record<string, number>;
+  answerPerformance: Record<string, number>;
+  aiTurns: AiTurn[];
   decisionTimesMs: number[];
   tagRevisionCount: number;
   bestDisguisedAiId?: string;
@@ -46,7 +74,8 @@ export interface GameMachineState extends GameState {
 
 export interface GameSnapshotV1 {
   schemaVersion: 1;
-  state: Omit<GameMachineState, 'runtime'>;
+  state: Omit<GameMachineState, 'runtime' | 'answerPerformance' | 'aiTurns'>
+    & Partial<Pick<GameMachineState, 'answerPerformance' | 'aiTurns'>>;
 }
 
 type TimedAction = { at?: number };
@@ -62,6 +91,8 @@ export type GameMachineAction =
   | ({ type: 'SUBMIT_PLAYER_RESPONSE'; text: string } & TimedAction)
   | ({ type: 'SUBMIT_TASK'; text: string } & TimedAction)
   | ({ type: 'CAST_VOTE'; seatId: number } & TimedAction)
+  | ({ type: 'RESOLVE_AI_RESPONSE'; requestId: string; output: PersonaOutput } & TimedAction)
+  | ({ type: 'RESOLVE_AI_FAILURE'; requestId: string; output: PersonaOutput } & TimedAction)
   | ({ type: 'TIMEOUT' } & TimedAction)
   | ({ type: 'RESET' } & TimedAction)
   | { type: 'RESTORE'; snapshot: GameSnapshotV1 };
@@ -75,19 +106,7 @@ const PHASE_DURATION_MS: Partial<Record<Phase, number>> = {
   reveal: 10_000,
 };
 
-const RESPONSE_POOL_BY_PHASE = {
-  intro: 'intro',
-  question1: 'probe',
-  question2: 'question',
-  task: 'task',
-  vote: 'vote',
-} as const;
-
-const RECOVERABLE_PERSONA_IDS = new Set(
-  personas
-    .map((persona) => persona.id)
-    .filter((personaId) => Object.hasOwn(personaResponses, personaId)),
-);
+const RECOVERABLE_PERSONA_IDS = new Set(personas.map((persona) => persona.id));
 
 function assertPhase(state: GameMachineState, phase: Phase, action: string): void {
   if (state.phase !== phase) {
@@ -181,6 +200,8 @@ export function createGame(config: GameConfig): GameMachineState {
     offeredProbeIds: [],
     submissions: {},
     suspicion: initialSuspicion(seats, normalizedConfig.seed),
+    answerPerformance: Object.fromEntries(seats.filter((seat) => !seat.isHuman).map((seat) => [seat.id, 0])),
+    aiTurns: [],
     decisionTimesMs: [],
     tagRevisionCount: 0,
   };
@@ -196,36 +217,85 @@ function addMessage(state: GameMachineState, seatId: string, text: string, creat
   return { ...state, messages: [...state.messages, message] };
 }
 
-function personaOutput(state: GameMachineState, seat: Seat, phase: keyof typeof RESPONSE_POOL_BY_PHASE): PersonaOutput {
-  const pool = personaResponses[seat.persona!.id][RESPONSE_POOL_BY_PHASE[phase]];
-  const random = createSeededRandom(saltSeed(
-    state.randomSeed,
-    seat.persona!.id,
+function queueAiTurns(
+  state: GameMachineState,
+  seats: readonly Seat[],
+  phase: AiTurnBase['phase'],
+  purpose: AiTurnPurpose,
+  at: number,
+): GameMachineState {
+  const contextMessageCount = state.messages.length;
+  const candidateSeatIds = purpose === 'vote'
+    ? state.seats.map((seat) => seat.id)
+    : undefined;
+  const queued = seats.map((seat, index): PendingAiTurn => ({
+    id: `${phase}:${purpose}:${seat.id}:${state.actions.length}:${state.aiTurns.length + index}`,
+    seatId: seat.id,
+    personaId: seat.persona!.id,
     phase,
-    String(state.messages.length),
-    state.selectedProbeId ?? '',
-    state.selectedTaskId ?? '',
-  ));
-  return {
-    text: pool[Math.floor(random() * pool.length)],
-    delayMs: 800 + Math.floor(random() * 1_401),
-  };
+    purpose,
+    requestedAt: at,
+    contextMessageCount,
+    ...(candidateSeatIds ? { candidateSeatIds: candidateSeatIds.filter((id) => id !== seat.id) } : {}),
+    status: 'pending',
+  }));
+  return { ...state, aiTurns: [...state.aiTurns, ...queued] };
 }
 
-function attachAiMessages(state: GameMachineState, phase: keyof typeof RESPONSE_POOL_BY_PHASE, at: number): GameMachineState {
-  let next = state;
-  for (const seat of state.seats.filter((candidate) => !candidate.isHuman)) {
-    const output = personaOutput(next, seat, phase);
-    next = addMessage(next, seat.id, output.text, at + output.delayMs);
-    if (phase === 'question1' || phase === 'task') {
-      next = {
-        ...next,
-        suspicion: {
-          ...next.suspicion,
-          [seat.id]: (next.suspicion[seat.id] ?? 0) + scoreSuspicion({ responseMs: output.delayMs, text: output.text }),
-        },
-      };
-    }
+function pendingTurnsForPhase(state: GameMachineState): PendingAiTurn[] {
+  return state.aiTurns.filter((turn): turn is PendingAiTurn => (
+    turn.status === 'pending' && turn.phase === state.phase
+  ));
+}
+
+function resolveAiTurn(
+  state: GameMachineState,
+  requestId: string,
+  output: PersonaOutput,
+  degraded: boolean,
+  at: number,
+): GameMachineState {
+  const turn = state.aiTurns.find((candidate): candidate is PendingAiTurn => (
+    candidate.id === requestId && candidate.status === 'pending'
+  ));
+  if (!turn) throw new Error(`Unknown or already resolved AI request: ${requestId}`);
+  const resolvedOutput = turn.purpose === 'vote' && !turn.candidateSeatIds?.includes(output.voteFor ?? '')
+    ? { ...output, voteFor: turn.candidateSeatIds?.[0] }
+    : output;
+  let next = addMessage(state, turn.seatId, resolvedOutput.text, at);
+  const aiTurns = next.aiTurns.map((candidate): AiTurn => candidate.id === requestId
+    ? { ...turn, status: 'resolved', output: resolvedOutput, resolvedAt: at, degraded }
+    : candidate);
+  next = { ...next, aiTurns };
+
+  if (turn.purpose === 'probe') {
+    next = { ...next, submissions: { ...next.submissions, probe: resolvedOutput.text } };
+  }
+  if (turn.purpose === 'vote' && resolvedOutput.voteFor) {
+    next = { ...next, votes: { ...next.votes, [turn.seatId]: resolvedOutput.voteFor } };
+  }
+  if (turn.purpose === 'probe' || turn.purpose === 'task') {
+    const suspicionDelta = scoreSuspicion({ responseMs: resolvedOutput.delayMs, text: resolvedOutput.text });
+    next = {
+      ...next,
+      suspicion: {
+        ...next.suspicion,
+        [turn.seatId]: (next.suspicion[turn.seatId] ?? 0) + suspicionDelta,
+      },
+      answerPerformance: {
+        ...next.answerPerformance,
+        [turn.seatId]: (next.answerPerformance[turn.seatId] ?? 0) + Math.max(-3, Math.min(3, 1 - suspicionDelta)),
+      },
+    };
+  }
+  if (Number.isFinite(resolvedOutput.suspicionDelta)) {
+    next = {
+      ...next,
+      suspicion: {
+        ...next.suspicion,
+        [turn.seatId]: (next.suspicion[turn.seatId] ?? 0) + resolvedOutput.suspicionDelta!,
+      },
+    };
   }
   return next;
 }
@@ -275,6 +345,7 @@ function nextPhase(phase: Phase): Phase | undefined {
 }
 
 export function canAdvance(state: GameMachineState): boolean {
+  if (pendingTurnsForPhase(state).length > 0) return false;
   switch (state.phase) {
     case 'lobby': return state.seats.length === 6 && state.seats.every((seat) => seat.isReady);
     case 'intro': return state.submissions.intro !== undefined;
@@ -334,36 +405,7 @@ function answerSelectedProbe(state: GameMachineState, at: number): GameMachineSt
   if (!target?.persona || target.isHuman) {
     throw new Error('Probe target must be an AI seat');
   }
-  const output = personaOutput(state, target, 'question1');
-  const withAnswer = addMessage(state, target.id, output.text, at + output.delayMs);
-  return {
-    ...withAnswer,
-    submissions: { ...withAnswer.submissions, probe: output.text },
-    suspicion: {
-      ...withAnswer.suspicion,
-      [target.id]: (withAnswer.suspicion[target.id] ?? 0)
-        + scoreSuspicion({ responseMs: output.delayMs, text: output.text }),
-    },
-  };
-}
-
-function createAiVotes(state: GameMachineState): Record<string, string> {
-  const votes = { ...state.votes };
-  for (const voter of state.seats.filter((seat) => !seat.isHuman)) {
-    const candidates = state.seats.filter((seat) => seat.id !== voter.id);
-    const random = createSeededRandom(saltSeed(state.randomSeed, 'vote', voter.id));
-    let selected = candidates[0];
-    let selectedScore = Number.NEGATIVE_INFINITY;
-    for (const candidate of candidates) {
-      const score = (state.suspicion[candidate.id] ?? 0) + random() * 3;
-      if (score > selectedScore) {
-        selected = candidate;
-        selectedScore = score;
-      }
-    }
-    votes[voter.id] = selected.id;
-  }
-  return votes;
+  return queueAiTurns(state, [target], 'question1', 'probe', at);
 }
 
 function settleVote(state: GameMachineState): GameMachineState {
@@ -371,7 +413,13 @@ function settleVote(state: GameMachineState): GameMachineState {
   const bestDisguisedAiId = rankBestDisguisedAi({
     candidates: state.seats
       .filter((seat) => !seat.isHuman)
-      .map((seat) => ({ id: seat.id, suspicion: state.suspicion[seat.id] ?? 0 })),
+      .map((seat) => ({
+        id: seat.id,
+        suspicion: state.suspicion[seat.id] ?? 0,
+        baseDisguiseStrength: seat.persona?.baseDisguiseStrength ?? 0,
+        answerPerformance: state.answerPerformance[seat.id] ?? 0,
+        playerTag: seat.id === state.selectedTargetSeatId ? state.selectedTag : undefined,
+      })),
   });
   const aiVotesForHuman = state.seats
     .filter((seat) => !seat.isHuman && state.votes[seat.id] === state.humanSeatId)
@@ -408,8 +456,7 @@ function advanceState(state: GameMachineState, at: number): GameMachineState {
     const eligibleQuestioners = next.seats.filter((seat) => !seat.isHuman);
     const questioner = selectDeterministic(eligibleQuestioners, next, 'questioner');
     next = { ...next, questionerSeatId: questioner.id };
-    const output = personaOutput(next, questioner, 'question2');
-    next = addMessage(next, questioner.id, output.text, at + output.delayMs);
+    next = queueAiTurns(next, [questioner], 'question2', 'question', at);
   } else if (phase === 'task') {
     next = { ...next, selectedTaskId: selectDeterministic(tasks, next, 'task').id };
   } else if (phase === 'reveal') {
@@ -431,9 +478,9 @@ function advanceState(state: GameMachineState, at: number): GameMachineState {
 function timeoutState(state: GameMachineState, at: number): GameMachineState {
   switch (state.phase) {
     case 'intro':
-      return attachAiMessages(submitHuman(state, 'intro', selectDeterministic(
+      return queueAiTurns(submitHuman(state, 'intro', selectDeterministic(
         quickReplies.intro.map((text, index) => ({ id: String(index), text })), state, 'timeout-intro',
-      ).text, at), 'intro', at);
+      ).text, at), state.seats.filter((seat) => !seat.isHuman), 'intro', 'intro', at);
     case 'question1': {
       let next = state;
       if (next.offeredProbeIds.length === 0) {
@@ -441,7 +488,7 @@ function timeoutState(state: GameMachineState, at: number): GameMachineState {
       }
       if (!next.selectedProbeId) next = { ...next, selectedProbeId: next.offeredProbeIds[0] };
       if (!next.selectedTargetSeatId) next = { ...next, selectedTargetSeatId: next.seats.find((seat) => !seat.isHuman)!.id };
-      if (next.submissions.probe === undefined) {
+      if (next.submissions.probe === undefined && pendingTurnsForPhase(next).length === 0) {
         next = answerSelectedProbe(next, at);
       }
       return { ...next, selectedTag: next.selectedTag ?? 'neutral', tags: next.tags.includes('neutral') ? next.tags : [...next.tags, 'neutral'] };
@@ -451,12 +498,13 @@ function timeoutState(state: GameMachineState, at: number): GameMachineState {
         quickReplies.question.map((text, index) => ({ id: String(index), text })), state, 'timeout-question',
       ).text, at);
     case 'task':
-      return attachAiMessages(submitHuman(state, 'task', selectDeterministic(
+      return queueAiTurns(submitHuman(state, 'task', selectDeterministic(
         quickReplies.task.map((text, index) => ({ id: String(index), text })), state, 'timeout-task',
-      ).text, at), 'task', at);
+      ).text, at), state.seats.filter((seat) => !seat.isHuman), 'task', 'task', at);
     case 'vote': {
       const neutralTarget = state.seats.find((seat) => !seat.isHuman)!.id;
-      return { ...state, votes: createAiVotes({ ...state, votes: { ...state.votes, [state.humanSeatId]: neutralTarget } }) };
+      const withHumanVote = { ...state, votes: { ...state.votes, [state.humanSeatId]: neutralTarget } };
+      return queueAiTurns(withHumanVote, state.seats.filter((seat) => !seat.isHuman), 'vote', 'vote', at);
     }
     default:
       throw new Error(`TIMEOUT is not valid during the ${state.phase} phase`);
@@ -474,7 +522,13 @@ export function gameReducer(state: GameMachineState, action: GameMachineAction):
       break;
     case 'SUBMIT_INTRO':
       assertPhase(state, 'intro', action.type);
-      next = attachAiMessages(submitHuman(state, 'intro', action.text, at), 'intro', at);
+      next = queueAiTurns(
+        submitHuman(state, 'intro', action.text, at),
+        state.seats.filter((seat) => !seat.isHuman),
+        'intro',
+        'intro',
+        at,
+      );
       break;
     case 'DRAW_PROBE':
       assertPhase(state, 'question1', action.type);
@@ -520,14 +574,27 @@ export function gameReducer(state: GameMachineState, action: GameMachineAction):
       break;
     case 'SUBMIT_TASK':
       assertPhase(state, 'task', action.type);
-      next = attachAiMessages(submitHuman(state, 'task', action.text, at), 'task', at);
+      next = queueAiTurns(
+        submitHuman(state, 'task', action.text, at),
+        state.seats.filter((seat) => !seat.isHuman),
+        'task',
+        'task',
+        at,
+      );
       break;
     case 'CAST_VOTE': {
       assertPhase(state, 'vote', action.type);
       const seatId = resolveSeatId(state, action.seatId);
       if (seatId === state.humanSeatId) throw new Error('The human player cannot vote for themselves');
-      next = { ...state, votes: createAiVotes({ ...state, votes: { ...state.votes, [state.humanSeatId]: seatId } }) };
-      next = attachAiMessages(next, 'vote', at);
+      next = { ...state, votes: { ...state.votes, [state.humanSeatId]: seatId } };
+      next = queueAiTurns(next, state.seats.filter((seat) => !seat.isHuman), 'vote', 'vote', at);
+      break;
+    }
+    case 'RESOLVE_AI_RESPONSE':
+      next = resolveAiTurn(state, action.requestId, action.output, false, at);
+      break;
+    case 'RESOLVE_AI_FAILURE': {
+      next = resolveAiTurn(state, action.requestId, action.output, true, at);
       break;
     }
     case 'TIMEOUT':
@@ -577,11 +644,19 @@ function isOptionalString(record: UnknownRecord, key: string): boolean {
 }
 
 function isPersona(value: unknown): value is Persona {
-  return isRecord(value)
-    && typeof value.id === 'string'
-    && typeof value.name === 'string'
-    && typeof value.description === 'string'
-    && isStringArray(value.tags);
+  if (!isRecord(value)
+    || typeof value.id !== 'string'
+    || typeof value.name !== 'string'
+    || typeof value.description !== 'string'
+    || !isStringArray(value.tags)) return false;
+  if (value.baseDisguiseStrength !== undefined && !isFiniteNumber(value.baseDisguiseStrength)) return false;
+  if (value.voteBias !== undefined) {
+    if (!isRecord(value.voteBias)
+      || !isFiniteNumber(value.voteBias.suspicionWeight)
+      || !isFiniteNumber(value.voteBias.humanBias)
+      || !isNumberRecord(value.voteBias.tagWeights)) return false;
+  }
+  return true;
 }
 
 function isSeat(value: unknown): value is Seat {
@@ -658,6 +733,38 @@ function isProfileReadyResult(value: unknown): boolean {
     && isFiniteNumber(value.aiRecognition.total);
 }
 
+function isPersonaOutput(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.text === 'string'
+    && value.text.trim().length > 0
+    && Array.from(value.text).length <= 500
+    && isFiniteNumber(value.delayMs)
+    && value.delayMs >= 800
+    && value.delayMs <= 2_200
+    && (value.suspicionDelta === undefined
+      || (isFiniteNumber(value.suspicionDelta) && value.suspicionDelta >= -5 && value.suspicionDelta <= 5))
+    && (value.voteFor === undefined || typeof value.voteFor === 'string');
+}
+
+function isAiTurn(value: unknown): boolean {
+  if (!isRecord(value)
+    || typeof value.id !== 'string'
+    || typeof value.seatId !== 'string'
+    || typeof value.personaId !== 'string'
+    || !['intro', 'question1', 'question2', 'task', 'vote'].includes(String(value.phase))
+    || !['intro', 'probe', 'question', 'task', 'vote'].includes(String(value.purpose))
+    || !isFiniteNumber(value.requestedAt)
+    || !isFiniteNumber(value.contextMessageCount)
+    || !Number.isInteger(value.contextMessageCount)
+    || value.contextMessageCount < 0
+    || (value.candidateSeatIds !== undefined && !isStringArray(value.candidateSeatIds))) return false;
+  if (value.status === 'pending') return true;
+  return value.status === 'resolved'
+    && isPersonaOutput(value.output)
+    && isFiniteNumber(value.resolvedAt)
+    && typeof value.degraded === 'boolean';
+}
+
 function isRecoverableState(value: unknown): value is GameSnapshotV1['state'] {
   if (!isRecord(value) || value.schemaVersion !== 1 || value.runtime !== undefined) return false;
   if (typeof value.phase !== 'string' || !PHASES.includes(value.phase as Phase)) return false;
@@ -678,16 +785,45 @@ function isRecoverableState(value: unknown): value is GameSnapshotV1['state'] {
     || !isOptionalString(value, 'selectedTaskId')
     || !isOptionalString(value, 'bestDisguisedAiId')) return false;
   if (!isSubmissions(value.submissions) || !isNumberRecord(value.suspicion)) return false;
+  if (value.answerPerformance !== undefined && !isNumberRecord(value.answerPerformance)) return false;
+  if (value.aiTurns !== undefined && (!Array.isArray(value.aiTurns) || !value.aiTurns.every(isAiTurn))) return false;
   if (!isNumberArray(value.decisionTimesMs) || !isFiniteNumber(value.tagRevisionCount)) return false;
   if (value.scoreBreakdown !== undefined && !isScoreBreakdown(value.scoreBreakdown)) return false;
   if (value.profileReadyResult !== undefined && !isProfileReadyResult(value.profileReadyResult)) return false;
 
-  const seatIds = value.seats.map((seat) => seat.id);
-  const humanSeats = value.seats.filter((seat) => seat.isHuman);
+  const recoverableSeats = value.seats as Seat[];
+  const recoverableMessages = value.messages as Message[];
+  const seatIds = recoverableSeats.map((seat) => seat.id);
+  const humanSeats = recoverableSeats.filter((seat) => seat.isHuman);
+  const aiSeatsById = new Map(recoverableSeats.filter((seat) => !seat.isHuman).map((seat) => [seat.id, seat]));
+  const aiTurns = (value.aiTurns ?? []) as AiTurn[];
+  const expectedPurpose: Record<AiTurnBase['phase'], AiTurnPurpose> = {
+    intro: 'intro',
+    question1: 'probe',
+    question2: 'question',
+    task: 'task',
+    vote: 'vote',
+  };
+  const aiTurnsAreConsistent = new Set(aiTurns.map((turn) => turn.id)).size === aiTurns.length
+    && aiTurns.every((turn) => {
+      const seat = aiSeatsById.get(turn.seatId);
+      if (!seat?.persona
+        || seat.persona.id !== turn.personaId
+        || expectedPurpose[turn.phase] !== turn.purpose
+        || turn.contextMessageCount > recoverableMessages.length) return false;
+      if (turn.purpose !== 'vote') return turn.candidateSeatIds === undefined;
+      const candidates = turn.candidateSeatIds ?? [];
+      if (candidates.length !== recoverableSeats.length - 1
+        || new Set(candidates).size !== candidates.length
+        || candidates.includes(turn.seatId)
+        || !candidates.every((seatId) => seatIds.includes(seatId))) return false;
+      return turn.status !== 'resolved' || candidates.includes(turn.output.voteFor ?? '');
+    });
   return new Set(seatIds).size === 6
     && humanSeats.length === 1
     && humanSeats[0].id === value.humanSeatId
-    && value.messages.every((message) => seatIds.includes(message.seatId));
+    && recoverableMessages.every((message) => seatIds.includes(message.seatId))
+    && aiTurnsAreConsistent;
 }
 
 export function restoreSnapshot(snapshot: GameSnapshotV1): GameMachineState {
@@ -702,8 +838,14 @@ export function restoreSnapshot(snapshot: GameSnapshotV1): GameMachineState {
     throw new Error('Invalid game snapshot');
   }
   const restored = structuredClone(candidate.state) as GameMachineState;
+  const canonicalPersonas = new Map(personas.map((persona) => [persona.id, persona]));
   return {
     ...restored,
+    seats: asSeats(restored.seats.map((seat) => seat.isHuman
+      ? seat
+      : { ...seat, persona: structuredClone(canonicalPersonas.get(seat.persona!.id)!) })),
     offeredProbeIds: Array.isArray(restored.offeredProbeIds) ? [...restored.offeredProbeIds] : [],
+    answerPerformance: isNumberRecord(restored.answerPerformance) ? { ...restored.answerPerformance } : {},
+    aiTurns: Array.isArray(restored.aiTurns) ? [...restored.aiTurns] : [],
   };
 }

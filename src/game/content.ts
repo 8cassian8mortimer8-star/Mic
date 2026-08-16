@@ -9,12 +9,36 @@ export interface PersonaResponseVariants {
 }
 
 export const personas: readonly Persona[] = [
-  { id: 'ai_shekong', name: '社恐宅人', description: '慢热的宅家观察派，熟了以后会抛出冷知识。', tags: ['quiet', 'detail'] },
-  { id: 'ai_xuebajuan', name: '学霸卷王', description: '把每件小事都当成可优化项目的高效行动派。', tags: ['methodical', 'competitive'] },
-  { id: 'ai_laoshiren', name: '老实人', description: '说话朴实直接，习惯先照顾全场的感受。', tags: ['kind', 'steady'] },
-  { id: 'ai_dushe', name: '毒舌', description: '嘴上不饶人，判断却往往比语气更认真。', tags: ['sharp', 'observant'] },
-  { id: 'ai_wenyi', name: '文艺青年', description: '爱从日常细节里找情绪和画面感。', tags: ['poetic', 'reflective'] },
-  { id: 'ai_huobao', name: '活宝乐子人', description: '爱热闹、反应快，总能把尴尬变成笑点。', tags: ['playful', 'social'] },
+  {
+    id: 'ai_shekong', name: '社恐宅人', description: '慢热的宅家观察派，熟了以后会抛出冷知识。',
+    tags: ['quiet', 'detail'], baseDisguiseStrength: 7.5,
+    voteBias: { suspicionWeight: 0.8, humanBias: 0.2, tagWeights: { social: 0.8, scripted: 1.1 } },
+  },
+  {
+    id: 'ai_xuebajuan', name: '学霸卷王', description: '把每件小事都当成可优化项目的高效行动派。',
+    tags: ['methodical', 'competitive'], baseDisguiseStrength: 8,
+    voteBias: { suspicionWeight: 1.25, humanBias: -0.2, tagWeights: { scripted: 1.4, cautious: 0.4 } },
+  },
+  {
+    id: 'ai_laoshiren', name: '老实人', description: '说话朴实直接，习惯先照顾全场的感受。',
+    tags: ['kind', 'steady'], baseDisguiseStrength: 6.5,
+    voteBias: { suspicionWeight: 0.7, humanBias: 0.5, tagWeights: { sharp: 0.5, scripted: 0.7 } },
+  },
+  {
+    id: 'ai_dushe', name: '毒舌', description: '嘴上不饶人，判断却往往比语气更认真。',
+    tags: ['sharp', 'observant'], baseDisguiseStrength: 7.25,
+    voteBias: { suspicionWeight: 1.5, humanBias: 0, tagWeights: { scripted: 1.8, cautious: 0.6 } },
+  },
+  {
+    id: 'ai_wenyi', name: '文艺青年', description: '爱从日常细节里找情绪和画面感。',
+    tags: ['poetic', 'reflective'], baseDisguiseStrength: 9,
+    voteBias: { suspicionWeight: 0.85, humanBias: 0.15, tagWeights: { natural: -0.5, scripted: 1 } },
+  },
+  {
+    id: 'ai_huobao', name: '活宝乐子人', description: '爱热闹、反应快，总能把尴尬变成笑点。',
+    tags: ['playful', 'social'], baseDisguiseStrength: 7,
+    voteBias: { suspicionWeight: 0.95, humanBias: 0.8, tagWeights: { quiet: 0.5, scripted: 0.8 } },
+  },
 ];
 
 export const probes: readonly Probe[] = [

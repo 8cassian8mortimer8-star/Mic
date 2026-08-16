@@ -56,7 +56,10 @@ describe('PersonaEngine', () => {
       phase: 'vote',
       seed: 8,
       context: [],
-      candidateSeatIds: ['seat-1', 'seat-2'],
+      voteCandidates: [
+        { id: 'seat-1', isHuman: true, suspicion: 8, tags: [] },
+        { id: 'seat-2', isHuman: false, suspicion: -2, tags: [] },
+      ],
     });
 
     expect(output.delayMs).toBeGreaterThanOrEqual(800);

@@ -1,3 +1,6 @@
+import { createSeededRandom, saltSeed } from './random';
+import type { Persona } from './types';
+
 export interface SuspicionInput {
   responseMs: number;
   text: string;
@@ -27,10 +30,26 @@ export interface ScoreBreakdown {
 export interface DisguisedAiCandidate {
   id: string;
   suspicion: number;
+  baseDisguiseStrength?: number;
+  answerPerformance?: number;
+  playerTag?: string;
 }
 
 export interface BestDisguisedAiInput {
   candidates: readonly DisguisedAiCandidate[];
+}
+
+export interface AiVoteCandidate {
+  id: string;
+  isHuman: boolean;
+  suspicion: number;
+  tags: readonly string[];
+}
+
+export interface AiVoteInput {
+  voter: Persona;
+  candidates: readonly AiVoteCandidate[];
+  seed: number;
 }
 
 export const SUSPICION_WEIGHTS = {
@@ -102,12 +121,48 @@ export function calculateScore(input: ScoreInput): ScoreBreakdown {
 
 export function rankBestDisguisedAi(input: BestDisguisedAiInput): string {
   let bestCandidate: DisguisedAiCandidate | undefined;
+  let bestScore = Number.NEGATIVE_INFINITY;
 
   for (const candidate of input.candidates) {
-    if (!bestCandidate || candidate.suspicion < bestCandidate.suspicion) {
+    const tagCorrection = candidate.playerTag === 'natural'
+      ? 4
+      : candidate.playerTag === 'scripted'
+        ? -4
+        : candidate.playerTag === 'cautious'
+          ? -1
+          : 0;
+    const disguiseScore = (candidate.baseDisguiseStrength ?? 0)
+      + (candidate.answerPerformance ?? 0)
+      - candidate.suspicion
+      + tagCorrection;
+    if (!bestCandidate || disguiseScore > bestScore) {
       bestCandidate = candidate;
+      bestScore = disguiseScore;
     }
   }
 
   return bestCandidate?.id ?? '';
+}
+
+export function chooseAiVote(input: AiVoteInput): string {
+  let selected = input.candidates[0];
+  let selectedScore = Number.NEGATIVE_INFINITY;
+
+  for (const candidate of input.candidates) {
+    const random = createSeededRandom(saltSeed(input.seed, 'ai-vote', input.voter.id, candidate.id));
+    const tagPreference = candidate.tags.reduce(
+      (total, tag) => total + (input.voter.voteBias.tagWeights[tag] ?? 0),
+      0,
+    );
+    const score = candidate.suspicion * input.voter.voteBias.suspicionWeight
+      + (candidate.isHuman ? input.voter.voteBias.humanBias : 0)
+      + tagPreference
+      + random() * 0.75;
+    if (!selected || score > selectedScore) {
+      selected = candidate;
+      selectedScore = score;
+    }
+  }
+
+  return selected?.id ?? '';
 }

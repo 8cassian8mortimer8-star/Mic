@@ -16,6 +16,12 @@ export interface Persona {
   name: string;
   description: string;
   tags: string[];
+  baseDisguiseStrength: number;
+  voteBias: {
+    suspicionWeight: number;
+    humanBias: number;
+    tagWeights: Record<string, number>;
+  };
 }
 
 export interface Seat {

@@ -2,9 +2,11 @@ import { describe, expect, it } from 'vitest';
 import {
   analyzeSuspicion,
   calculateScore,
+  chooseAiVote,
   rankBestDisguisedAi,
   scoreSuspicion,
 } from './scoring';
+import { personas } from './content';
 
 describe('scoring', () => {
   it('awards the maximum score when the player stays hidden, identifies AI, and completes a natural response', () => {
@@ -62,6 +64,54 @@ describe('scoring', () => {
         { id: 'ai-2', suspicion: -2 },
         { id: 'ai-3', suspicion: -2 },
       ],
+    })).toBe('ai-2');
+  });
+
+  it('combines persona vote bias, player suspicion, and seeded noise deterministically', () => {
+    const voter = personas.find((persona) => persona.id === 'ai_dushe')!;
+    const input = {
+      voter,
+      seed: 19,
+      candidates: [
+        { id: 'human', isHuman: true, suspicion: 7, tags: ['social'] },
+        { id: 'ai', isHuman: false, suspicion: -3, tags: ['quiet'] },
+      ],
+    };
+
+    expect(chooseAiVote(input)).toBe('human');
+    expect(chooseAiVote(input)).toBe(chooseAiVote(input));
+  });
+
+  it('can choose a different suspect for a different persona bias over the same table', () => {
+    const basePersona = personas[0];
+    const candidates = [
+      { id: 'human', isHuman: true, suspicion: 2, tags: [] },
+      { id: 'ai', isHuman: false, suspicion: 5, tags: [] },
+    ];
+    const humanHunter = {
+      ...basePersona,
+      id: 'human-hunter',
+      voteBias: { suspicionWeight: 0.1, humanBias: 9, tagWeights: {} },
+    };
+    const evidenceHunter = {
+      ...basePersona,
+      id: 'evidence-hunter',
+      voteBias: { suspicionWeight: 2, humanBias: -9, tagWeights: {} },
+    };
+
+    expect(chooseAiVote({ voter: humanHunter, candidates, seed: 4 })).toBe('human');
+    expect(chooseAiVote({ voter: evidenceHunter, candidates, seed: 4 })).toBe('ai');
+  });
+
+  it('lets an explicit player tag change the best disguise ranking', () => {
+    const candidates = [
+      { id: 'ai-1', suspicion: 0, baseDisguiseStrength: 7, answerPerformance: 1, playerTag: 'natural' },
+      { id: 'ai-2', suspicion: 0, baseDisguiseStrength: 9, answerPerformance: 1, playerTag: 'scripted' },
+    ];
+
+    expect(rankBestDisguisedAi({ candidates })).toBe('ai-1');
+    expect(rankBestDisguisedAi({
+      candidates: candidates.map((candidate) => ({ ...candidate, playerTag: undefined })),
     })).toBe('ai-2');
   });
 });

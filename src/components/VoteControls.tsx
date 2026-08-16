@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react';
-import type { GameMachineAction, GameMachineState } from '../game/gameMachine';
+import { canAdvance, type GameMachineAction, type GameMachineState } from '../game/gameMachine';
 
 interface VoteControlsProps {
   game: GameMachineState;
@@ -21,7 +21,9 @@ export function VoteControls({ game, onAction }: VoteControlsProps) {
     return (
       <div>
         <p role="status">投票已提交，等待揭晓。</p>
-        <button type="button" onClick={() => onAction({ type: 'ADVANCE' })}>开始揭晓</button>
+        <button type="button" disabled={!canAdvance(game)} onClick={() => onAction({ type: 'ADVANCE' })}>
+          {canAdvance(game) ? '开始揭晓' : '等待 AI 投票'}
+        </button>
       </div>
     );
   }

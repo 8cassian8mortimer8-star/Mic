@@ -1,5 +1,6 @@
 import { personaResponses, personas, type PersonaResponseVariants } from './content';
 import { createSeededRandom, saltSeed } from './random';
+import { chooseAiVote, type AiVoteCandidate } from './scoring';
 import type { Message, Phase } from './types';
 
 export interface PersonaRequest {
@@ -8,6 +9,7 @@ export interface PersonaRequest {
   seed: number;
   context: readonly Message[];
   candidateSeatIds?: readonly string[];
+  voteCandidates?: readonly AiVoteCandidate[];
 }
 
 export interface PersonaOutput {
@@ -71,8 +73,13 @@ export class PersonaEngine {
       output.suspicionDelta = Math.floor(random() * 5) - 2;
     }
 
-    if (request.phase === 'vote' && request.candidateSeatIds?.length) {
-      output.voteFor = request.candidateSeatIds[Math.floor(random() * request.candidateSeatIds.length)];
+    if (request.phase === 'vote') {
+      const candidates = request.voteCandidates?.length
+        ? request.voteCandidates
+        : request.candidateSeatIds?.map((id) => ({ id, isHuman: false, suspicion: 0, tags: [] }));
+      if (candidates?.length) {
+        output.voteFor = chooseAiVote({ voter: persona, candidates, seed: request.seed });
+      }
     }
 
     return output;

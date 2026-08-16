@@ -23,10 +23,16 @@ import {
   type GameMachineState,
 } from './game/gameMachine';
 import { PersonaEngine } from './game/personaEngine';
+import {
+  resolvePersonaRequest,
+  type PersonaDelay,
+  type PersonaGenerator,
+} from './game/personaOrchestrator';
 
 interface AppProps {
   storage?: StorageLike;
-  personaEngine?: PersonaEngine;
+  personaEngine?: PersonaGenerator;
+  personaDelay?: PersonaDelay;
   audioEngine?: ReturnType<typeof createAudioEngine>;
 }
 
@@ -52,7 +58,20 @@ function getSafeBrowserStorage(): BrowserStorageSelection {
   }
 }
 
-export function App({ storage, personaEngine, audioEngine }: AppProps) {
+function isAwaitingHumanInput(game: GameMachineState): boolean {
+  switch (game.phase) {
+    case 'intro': return game.submissions.intro === undefined;
+    case 'question1': return game.selectedTag === undefined
+      && !game.aiTurns.some((turn) => turn.status === 'pending' && turn.phase === 'question1');
+    case 'question2': return game.submissions.question === undefined
+      && !game.aiTurns.some((turn) => turn.status === 'pending' && turn.phase === 'question2');
+    case 'task': return game.submissions.task === undefined;
+    case 'vote': return game.votes[game.humanSeatId] === undefined;
+    default: return false;
+  }
+}
+
+export function App({ storage, personaEngine, personaDelay, audioEngine }: AppProps) {
   const [recovery, setRecovery] = useState<
     | { status: 'checking' | 'none' | 'error' }
     | { status: 'available'; snapshot: ReturnType<typeof toSnapshot>; sessionId?: string }
@@ -63,6 +82,8 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
   const [audioMuted, setAudioMuted] = useState(false);
   const [persistenceResult, setPersistenceResult] = useState<StoreResult>();
   const drafts = useRef<Record<string, string>>({});
+  const inFlightAiTurns = useRef(new Set<string>());
+  const thinkingAudioActive = useRef(false);
   const dataStore = useMemo(() => {
     const selection = storage
       ? { storage, persistent: true }
@@ -92,8 +113,76 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
   }, [dataStore, game]);
 
   useEffect(() => {
+    if (!game) return;
+    for (const turn of game.aiTurns.filter((candidate) => candidate.status === 'pending')) {
+      if (inFlightAiTurns.current.has(turn.id)) continue;
+      const seat = game.seats.find((candidate) => candidate.id === turn.seatId);
+      if (!seat?.persona) continue;
+      inFlightAiTurns.current.add(turn.id);
+      const request = {
+        personaId: turn.personaId,
+        phase: turn.phase,
+        seed: game.randomSeed,
+        context: game.messages.slice(0, turn.contextMessageCount),
+        ...(turn.candidateSeatIds ? {
+          candidateSeatIds: turn.candidateSeatIds,
+          voteCandidates: turn.candidateSeatIds.map((candidateId) => {
+            const candidate = game.seats.find(({ id }) => id === candidateId)!;
+            return {
+              id: candidate.id,
+              isHuman: candidate.isHuman,
+              suspicion: game.suspicion[candidate.id] ?? 0,
+              tags: [
+                ...(candidate.persona?.tags ?? []),
+                ...(candidate.id === game.selectedTargetSeatId && game.selectedTag ? [game.selectedTag] : []),
+              ],
+            };
+          }),
+        } : {}),
+      };
+
+      void resolvePersonaRequest(engine, request, personaDelay).then(({ output, degraded }) => {
+        setGame((current) => {
+          if (!current?.aiTurns.some((candidate) => candidate.id === turn.id && candidate.status === 'pending')) {
+            return current;
+          }
+          return gameReducer(current, {
+            type: degraded ? 'RESOLVE_AI_FAILURE' : 'RESOLVE_AI_RESPONSE',
+            requestId: turn.id,
+            output,
+          });
+        });
+      }).finally(() => {
+        inFlightAiTurns.current.delete(turn.id);
+      });
+    }
+  }, [engine, game, personaDelay]);
+
+  const pendingAiCount = game?.aiTurns.filter((turn) => turn.status === 'pending').length ?? 0;
+  useEffect(() => {
+    if (pendingAiCount > 0) {
+      setAiStatus('AI 正在组织回应…');
+      if (!thinkingAudioActive.current) {
+        thinkingAudioActive.current = true;
+        void audio.play('ai:thinking');
+      }
+      return;
+    }
+    if (thinkingAudioActive.current) {
+      thinkingAudioActive.current = false;
+      audio.stop('ai:thinking');
+    }
+    const currentPhaseTurns = game?.aiTurns.filter((turn) => turn.phase === game.phase) ?? [];
+    if (currentPhaseTurns.length > 0) {
+      setAiStatus(currentPhaseTurns.some((turn) => turn.status === 'resolved' && turn.degraded)
+        ? 'AI 回应暂不可用，游戏仍可继续'
+        : 'AI 回应已加入对话');
+    }
+  }, [audio, game?.aiTurns, game?.phase, pendingAiCount]);
+
+  useEffect(() => {
     const deadline = game?.timing.phaseEndsAt;
-    if (!game || deadline === undefined || canAdvance(game)) return;
+    if (!game || deadline === undefined || canAdvance(game) || !isAwaitingHumanInput(game)) return;
 
     const timer = window.setTimeout(() => {
       const draft = drafts.current[game.phase]?.trim();
@@ -163,38 +252,13 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
     setRecovery({ status: 'none' });
   }
 
-  async function announceAiActivity(state: GameMachineState) {
-    const aiSeat = state.seats.find((seat) => !seat.isHuman && seat.persona);
-    if (!aiSeat?.persona) return;
-
-    setAiStatus('AI 正在组织回应…');
-    await audio.play('ai:thinking');
-    try {
-      await engine.generate({
-        personaId: aiSeat.persona.id,
-        phase: state.phase,
-        seed: state.randomSeed,
-        context: state.messages,
-        candidateSeatIds: state.seats.map((seat) => seat.id),
-      });
-      setAiStatus('AI 回应已加入对话');
-    } catch {
-      setAiStatus('AI 回应暂不可用，游戏仍可继续');
-    } finally {
-      audio.stop('ai:thinking');
-    }
-  }
-
   function dispatch(action: GameMachineAction) {
     if (!game) return;
     if (action.type === 'CAST_VOTE' || (action.type === 'TIMEOUT' && game.phase === 'vote')) {
       audio.stop('vote:countdown');
     }
     const next = gameReducer(game, action);
-    const addedAiMessage = next.messages.slice(game.messages.length)
-      .some((message) => message.seatId !== next.humanSeatId);
     setGame(next);
-    if (addedAiMessage) void announceAiActivity(next);
     const eventByAction: Partial<Record<GameMachineAction['type'], AudioEvent>> = {
       DRAW_PROBE: 'probe:draw',
       SELECT_TAG: 'tag:placed',

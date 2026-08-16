@@ -7,6 +7,7 @@ interface ReplyComposerProps {
   submitLabel: string;
   timeoutText: string;
   submitted: boolean;
+  readyForNext?: boolean;
   nextLabel: string;
   onSubmit(text: string): void;
   onDraftChange(text: string): void;
@@ -21,6 +22,7 @@ export function ReplyComposer({
   submitLabel,
   timeoutText,
   submitted,
+  readyForNext = true,
   nextLabel,
   onSubmit,
   onDraftChange,
@@ -49,7 +51,8 @@ export function ReplyComposer({
     return (
       <div>
         <p role="status">回答已提交。</p>
-        <button type="button" onClick={onNext}>{nextLabel}</button>
+        {!readyForNext ? <p>正在等待 AI 回应完成…</p> : null}
+        <button type="button" disabled={!readyForNext} onClick={onNext}>{nextLabel}</button>
       </div>
     );
   }

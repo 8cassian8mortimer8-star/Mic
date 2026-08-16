@@ -16,7 +16,10 @@ export function RevealStage({
   onReveal,
   revealIntervalMs = 800,
 }: RevealStageProps) {
-  const [visibleCount, setVisibleCount] = useState(Math.min(1, seats.length));
+  const reduceMotion = typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [visibleCount, setVisibleCount] = useState(reduceMotion ? seats.length : Math.min(1, seats.length));
   const completed = useRef(false);
 
   function complete() {
@@ -26,6 +29,9 @@ export function RevealStage({
   }
 
   useEffect(() => {
+    if (reduceMotion) {
+      return;
+    }
     if (visibleCount >= seats.length) {
       const timer = window.setTimeout(complete, revealIntervalMs);
       return () => window.clearTimeout(timer);
@@ -35,7 +41,7 @@ export function RevealStage({
       onReveal?.();
     }, revealIntervalMs);
     return () => window.clearTimeout(timer);
-  }, [onReveal, revealIntervalMs, seats.length, visibleCount]);
+  }, [onReveal, reduceMotion, revealIntervalMs, seats.length, visibleCount]);
 
   function skip() {
     setVisibleCount(seats.length);
@@ -62,6 +68,8 @@ export function RevealStage({
       </ol>
       {visibleCount < seats.length ? (
         <button type="button" onClick={skip}>跳过揭晓</button>
+      ) : reduceMotion ? (
+        <button type="button" onClick={complete}>进入结算</button>
       ) : <p role="status">全部身份已揭晓</p>}
     </section>
   );

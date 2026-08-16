@@ -1,4 +1,5 @@
 import type { GameMachineAction, GameMachineState } from '../game/gameMachine';
+import { canAdvance } from '../game/gameMachine';
 import { quickReplies, tasks } from '../game/content';
 import { ProbeControls } from './ProbeControls';
 import { ReplyComposer } from './ReplyComposer';
@@ -29,6 +30,7 @@ export function ActionPanel({ game, onAction, onDraftChange }: ActionPanelProps)
         submitLabel="提交介绍"
         timeoutText="30 秒后提交当前内容；内容为空时采用默认快捷话术。"
         submitted={game.submissions.intro !== undefined}
+        readyForNext={canAdvance(game)}
         nextLabel="进入探测"
         onSubmit={(text) => onAction({ type: 'SUBMIT_INTRO', text })}
         onDraftChange={onDraftChange}
@@ -41,7 +43,8 @@ export function ActionPanel({ game, onAction, onDraftChange }: ActionPanelProps)
   } else if (game.phase === 'question2') {
     const questioner = game.seats.find((seat) => seat.id === game.questionerSeatId);
     const question = [...game.messages].reverse().find((message) => message.seatId === game.questionerSeatId);
-    controls = (
+    const questionPending = game.aiTurns.some((turn) => turn.status === 'pending' && turn.phase === 'question2');
+    controls = questionPending ? <p role="status">AI 正在组织追问…</p> : (
       <div>
         <p>{questioner?.name ?? '一位玩家'}问：{question?.text}</p>
         <ReplyComposer
@@ -52,6 +55,7 @@ export function ActionPanel({ game, onAction, onDraftChange }: ActionPanelProps)
           submitLabel="提交回答"
           timeoutText="30 秒后提交当前内容；内容为空时采用默认快捷话术。"
           submitted={game.submissions.question !== undefined}
+          readyForNext={canAdvance(game)}
           nextLabel="进入共创"
           onSubmit={(text) => onAction({ type: 'SUBMIT_PLAYER_RESPONSE', text })}
           onDraftChange={onDraftChange}
@@ -73,6 +77,7 @@ export function ActionPanel({ game, onAction, onDraftChange }: ActionPanelProps)
           submitLabel="提交任务"
           timeoutText="45 秒后提交当前内容；内容为空时采用默认快捷话术。"
           submitted={game.submissions.task !== undefined}
+          readyForNext={canAdvance(game)}
           nextLabel="进入投票"
           onSubmit={(text) => onAction({ type: 'SUBMIT_TASK', text })}
           onDraftChange={onDraftChange}

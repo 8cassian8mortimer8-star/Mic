@@ -44,7 +44,7 @@ describe('PhaseHeader', () => {
     expect(screen.getByText('准备中')).toBeInTheDocument();
   });
 
-  it('clears the countdown as soon as a submitted phase becomes complete', () => {
+  it('keeps counting down while AI is pending, then clears it when every response resolves', () => {
     vi.useFakeTimers();
     vi.setSystemTime(10_000);
     const intro = createIntro();
@@ -53,11 +53,22 @@ describe('PhaseHeader', () => {
     expect(screen.getByRole('timer', { name: '剩余时间' })).toBeInTheDocument();
     expect(vi.getTimerCount()).toBe(1);
 
-    const submitted = gameReducer(intro, {
+    let submitted = gameReducer(intro, {
       type: 'SUBMIT_INTRO',
       text: 'hello everyone',
       at: 11_000,
     });
+    rerender(<PhaseHeader game={submitted} />);
+
+    expect(screen.getByRole('timer')).toBeInTheDocument();
+    for (const turn of submitted.aiTurns.filter((candidate) => candidate.status === 'pending')) {
+      submitted = gameReducer(submitted, {
+        type: 'RESOLVE_AI_RESPONSE',
+        requestId: turn.id,
+        output: { text: 'engine output', delayMs: 800 },
+        at: 11_800,
+      });
+    }
     rerender(<PhaseHeader game={submitted} />);
 
     expect(screen.queryByRole('timer')).not.toBeInTheDocument();

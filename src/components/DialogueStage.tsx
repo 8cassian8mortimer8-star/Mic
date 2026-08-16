@@ -1,9 +1,33 @@
+import { useEffect, useState } from 'react';
 import type { Message, Seat } from '../game/types';
 
 interface DialogueStageProps {
   messages: readonly Message[];
   seats: readonly Seat[];
   aiStatus: string;
+}
+
+function TypedMessage({ message }: { message: Message }) {
+  const characters = Array.from(message.text);
+  const reduceMotion = typeof window !== 'undefined'
+    && typeof window.matchMedia === 'function'
+    && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const [visibleCount, setVisibleCount] = useState(reduceMotion ? characters.length : 0);
+
+  useEffect(() => {
+    if (reduceMotion || visibleCount >= characters.length) return;
+    const timer = window.setTimeout(() => setVisibleCount((count) => count + 1), 35);
+    return () => window.clearTimeout(timer);
+  }, [characters.length, reduceMotion, visibleCount]);
+
+  return (
+    <>
+      <span className="sr-only">{message.text}</span>
+      <span aria-hidden="true" data-testid={`typed-message-${message.id}`}>
+        {characters.slice(0, visibleCount).join('')}
+      </span>
+    </>
+  );
 }
 
 export function DialogueStage({ messages, seats, aiStatus }: DialogueStageProps) {
@@ -20,7 +44,7 @@ export function DialogueStage({ messages, seats, aiStatus }: DialogueStageProps)
           ) : messages.map((message) => (
             <li key={message.id}>
               <strong>{names.get(message.seatId) ?? '未知玩家'}：</strong>
-              <span>{message.text}</span>
+              <TypedMessage message={message} />
             </li>
           ))}
         </ol>
