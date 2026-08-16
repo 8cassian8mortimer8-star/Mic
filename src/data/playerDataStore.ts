@@ -26,6 +26,10 @@ export interface PlayerDataStore {
   clearAll(): StoreResult;
 }
 
+export interface PlayerDataStoreOptions {
+  persistent?: boolean;
+}
+
 const STORAGE_UNAVAILABLE = 'Persistent storage unavailable; using memory instead.';
 const STORED_SESSION_INVALID = 'Stored session is invalid; using memory instead.';
 
@@ -41,9 +45,12 @@ function parseGameSnapshotV1(value: unknown): GameSnapshotV1 | undefined {
   }
 }
 
-export function createPlayerDataStore(storage: StorageLike): PlayerDataStore {
+export function createPlayerDataStore(
+  storage: StorageLike,
+  { persistent: persistentCapable = true }: PlayerDataStoreOptions = {},
+): PlayerDataStore {
   const memory = new Map<string, GameSnapshotV1>();
-  let persistenceAllowed = true;
+  let persistenceAllowed = persistentCapable;
 
   function memoryResult(error?: string): StoreResult {
     return { ok: true, mode: 'memory', ...(error ? { error } : {}) };
@@ -51,6 +58,8 @@ export function createPlayerDataStore(storage: StorageLike): PlayerDataStore {
 
   function removeStoredSession(): StoreResult {
     memory.delete(SESSION_STORAGE_KEY);
+    if (!persistentCapable) return memoryResult();
+
     try {
       storage.removeItem(SESSION_STORAGE_KEY);
       return { ok: true, mode: 'persistent' };
@@ -64,9 +73,9 @@ export function createPlayerDataStore(storage: StorageLike): PlayerDataStore {
     saveSession(session, consent) {
       const snapshot = cloneSession(session);
       memory.set(SESSION_STORAGE_KEY, snapshot);
-      persistenceAllowed = consent;
+      persistenceAllowed = persistentCapable && consent;
 
-      if (!consent) return memoryResult();
+      if (!persistenceAllowed) return memoryResult();
 
       try {
         storage.setItem(SESSION_STORAGE_KEY, JSON.stringify(snapshot));

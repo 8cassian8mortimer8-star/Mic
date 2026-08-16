@@ -83,6 +83,40 @@ function enterIntro(app: ReactElement) {
   fireEvent.click(screen.getByRole('button', { name: '开始游戏' }));
 }
 
+function playFromLobbyToSettlement() {
+  fireEvent.change(screen.getByRole('textbox', { name: '玩家昵称' }), {
+    target: { value: '小明' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: '加入对局' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始游戏' }));
+
+  fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
+  fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
+  fireEvent.click(screen.getByRole('button', { name: '进入探测' }));
+
+  fireEvent.click(screen.getByRole('button', { name: '抽取问题' }));
+  fireEvent.click(screen.getAllByRole('radio', { name: /^问题：/ })[0]);
+  fireEvent.click(screen.getAllByRole('radio', { name: /^目标：/ })[0]);
+  fireEvent.click(screen.getByRole('button', { name: '发送探测' }));
+  fireEvent.click(screen.getByRole('radio', { name: '印象：自然' }));
+  fireEvent.click(screen.getByRole('button', { name: '进入追问' }));
+
+  fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
+  fireEvent.click(screen.getByRole('button', { name: '提交回答' }));
+  fireEvent.click(screen.getByRole('button', { name: '进入共创' }));
+
+  fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
+  fireEvent.click(screen.getByRole('button', { name: '提交任务' }));
+  fireEvent.click(screen.getByRole('button', { name: '进入投票' }));
+
+  fireEvent.click(screen.getAllByRole('radio', { name: /^投票给：/ })[0]);
+  fireEvent.click(screen.getByRole('button', { name: '确认投票' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始揭晓' }));
+  fireEvent.click(screen.getByRole('button', { name: '跳过揭晓' }));
+
+  expect(screen.getAllByRole('heading', { name: '本局结算' })).not.toHaveLength(0);
+}
+
 describe('App', () => {
   it('falls back to memory when the browser localStorage getter throws', () => {
     const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
@@ -97,6 +131,32 @@ describe('App', () => {
       render(<App />);
       fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
       expect(screen.getByRole('heading', { name: '游戏大厅' })).toBeInTheDocument();
+    } finally {
+      if (descriptor) Object.defineProperty(window, 'localStorage', descriptor);
+    }
+  });
+
+  it('reports memory-only data through settlement when the localStorage getter throws', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+    });
+
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole('checkbox', { name: /保存游戏进度/ }));
+      fireEvent.click(screen.getByRole('button', { name: '同意并继续' }));
+      playFromLobbyToSettlement();
+
+      expect(screen.queryByText('本局数据已保存在此设备。')).not.toBeInTheDocument();
+      expect(screen.getByText('未能保存在此设备；本局数据仅保留在当前页面内存中。')).toBeInTheDocument();
+
+      fireEvent.click(screen.getByRole('button', { name: '删除本局数据' }));
+      expect(screen.getByRole('status')).toHaveTextContent('当前页面内存数据已清除。');
+      expect(screen.getByRole('status')).not.toHaveTextContent('设备持久数据');
     } finally {
       if (descriptor) Object.defineProperty(window, 'localStorage', descriptor);
     }

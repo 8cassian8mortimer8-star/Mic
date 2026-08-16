@@ -95,6 +95,21 @@ describe('createPlayerDataStore', () => {
     expect(store.loadSession()).toEqual({ ok: true, mode: 'persistent', session });
   });
 
+  it('keeps every operation in memory when persistent storage is not available', () => {
+    const storage = new TrackingStorage();
+    const store = createPlayerDataStore(storage, { persistent: false });
+    const session = createSession();
+
+    expect(store.saveSession(session, true)).toEqual({ ok: true, mode: 'memory' });
+    expect(store.loadSession()).toEqual({ ok: true, mode: 'memory', session });
+    expect(store.deleteSession()).toEqual({ ok: true, mode: 'memory' });
+    expect(store.loadSession()).toEqual({ ok: true, mode: 'memory', session: undefined });
+    expect(store.clearAll()).toEqual({ ok: true, mode: 'memory' });
+    expect(storage.reads).toBe(0);
+    expect(storage.writes).toBe(0);
+    expect(storage.removals).toBe(0);
+  });
+
   it('recovers a consented in-progress session from a new store instance', () => {
     const storage = new TrackingStorage();
     const session = createSession();

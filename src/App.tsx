@@ -38,11 +38,16 @@ function createMemoryStorage(): StorageLike {
   };
 }
 
-function getSafeBrowserStorage(): StorageLike {
+interface BrowserStorageSelection {
+  storage: StorageLike;
+  persistent: boolean;
+}
+
+function getSafeBrowserStorage(): BrowserStorageSelection {
   try {
-    return window.localStorage;
+    return { storage: window.localStorage, persistent: true };
   } catch {
-    return createMemoryStorage();
+    return { storage: createMemoryStorage(), persistent: false };
   }
 }
 
@@ -53,10 +58,12 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
   const [audioMuted, setAudioMuted] = useState(false);
   const [persistenceResult, setPersistenceResult] = useState<StoreResult>();
   const drafts = useRef<Record<string, string>>({});
-  const dataStore = useMemo(
-    () => createPlayerDataStore(storage ?? getSafeBrowserStorage()),
-    [storage],
-  );
+  const dataStore = useMemo(() => {
+    const selection = storage
+      ? { storage, persistent: true }
+      : getSafeBrowserStorage();
+    return createPlayerDataStore(selection.storage, { persistent: selection.persistent });
+  }, [storage]);
   const engine = useMemo(() => personaEngine ?? new PersonaEngine(), [personaEngine]);
   const audio = useMemo(() => audioEngine ?? createAudioEngine(), [audioEngine]);
 

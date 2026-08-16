@@ -138,3 +138,26 @@ Constraints: exactly one opaque character; background must be one uniform #00ff0
 - 聚焦 GREEN：3 files / 16 tests passed。
 - 新增覆盖：setItem/removeItem 异常 UI、AI thinking 成功/失败生命周期、投票倒计时启动/停止时序、命名循环停止、名场面本地 IP 与显式分数文本。
 - 自审追加 RED/GREEN：持久删除成功后旧“已保存在此设备”提示不得残留；修复后该聚焦文件 6/6 通过。删除失败时保留真实的设备残留状态，并明确提示仅当前页面内存已清除。
+
+## 修复轮 2/5（localStorage getter 失败）
+
+### RED
+
+- 新增真实 App UI 回归：令 `window.localStorage` getter 抛出 `SecurityError`，勾选“允许在此设备保存游戏进度”，再经大厅、介绍、探测、追问、共创、投票与揭晓进入结算。
+- 聚焦命令：`npm run test:run -- src/App.test.tsx`。
+- 有效 RED：8 passed / 1 failed；失败点为结算页错误显示“本局数据已保存在此设备。”，证明后备内存适配器被误识别为持久存储。
+
+### 修复
+
+- `getSafeBrowserStorage` 同时返回存储适配器与 `persistent` 能力；浏览器 getter 成功为 `true`，抛错创建的 Map 后备适配器为 `false`。
+- `createPlayerDataStore` 接受显式持久能力；能力为 `false` 时，即使用户已授权，保存、加载、删除和清空均明确返回 `mode: 'memory'`，且不会碰触后备适配器的伪持久接口。
+- 默认能力保持 `true`，正常 localStorage 的 persistent 行为不变；真实 `setItem` / `removeItem` 异常仍沿用已有的 memory/error 降级语义。
+- UI 回归继续断言删除后只显示“当前页面内存数据已清除。”，不会声称设备持久数据已删除；仓库层回归覆盖四种操作全部为 memory。
+
+### 验证与自审
+
+- 聚焦：3 files / 28 tests passed（App、SettlementScreen、PlayerDataStore）。
+- 全量：13 files / 67 tests passed。
+- `npm run typecheck`：通过。
+- `npm run build`：通过（51 modules transformed）。
+- 自审：能力只在 App 获取浏览器存储时判定一次；注入存储与默认仓库 API 保持向后兼容；未改动资产、样式或 Task 8 范围。
