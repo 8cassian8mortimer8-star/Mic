@@ -1,0 +1,200 @@
+import { describe, expect, it } from 'vitest';
+import type { GameSnapshotV1 } from '../game/gameMachine';
+import { createPlayerDataStore, exportSession, type StorageLike } from './playerDataStore';
+
+function createSession(): GameSnapshotV1 {
+  return {
+    schemaVersion: 1,
+    state: {
+      schemaVersion: 1,
+      phase: 'question2',
+      seats: [
+        { id: 'seat-1', name: '联系 13812345678', isHuman: true, isReady: true },
+        { id: 'seat-2', name: 'AI 1', isHuman: false, isReady: true },
+        { id: 'seat-3', name: 'AI 2', isHuman: false, isReady: true },
+        { id: 'seat-4', name: 'AI 3', isHuman: false, isReady: true },
+        { id: 'seat-5', name: 'AI 4', isHuman: false, isReady: true },
+        { id: 'seat-6', name: 'AI 5', isHuman: false, isReady: true },
+      ],
+      messages: [{
+        id: 'human-1',
+        seatId: 'seat-1',
+        text: '写信到 nested@example.com',
+        createdAt: 1_020,
+      }],
+      tags: ['身份证 11010519491231002X'],
+      votes: {},
+      score: 2,
+      randomSeed: 7,
+      timing: { phaseStartedAt: 1_010, elapsedMs: 10 },
+      consent: { audioEnabled: false, dataCollectionAllowed: true },
+      startedAt: 1_000,
+      humanSeatId: 'seat-1',
+      config: {
+        nickname: '备用邮箱 backup@example.com',
+        avatarId: 'human_1',
+        consent: true,
+        seed: 7,
+      },
+      actions: [],
+      offeredProbeIds: [],
+      submissions: { question: '电话 13912345678' },
+      suspicion: {},
+      decisionTimesMs: [],
+      tagRevisionCount: 0,
+    },
+  };
+}
+
+class TrackingStorage implements StorageLike {
+  readonly values = new Map<string, string>();
+  reads = 0;
+  writes = 0;
+  removals = 0;
+  fail: keyof StorageLike | undefined;
+
+  getItem(key: string): string | null {
+    this.reads += 1;
+    if (this.fail === 'getItem') throw new DOMException('blocked', 'SecurityError');
+    return this.values.get(key) ?? null;
+  }
+
+  setItem(key: string, value: string): void {
+    this.writes += 1;
+    if (this.fail === 'setItem') throw new DOMException('full', 'QuotaExceededError');
+    this.values.set(key, value);
+  }
+
+  removeItem(key: string): void {
+    this.removals += 1;
+    if (this.fail === 'removeItem') throw new DOMException('blocked', 'SecurityError');
+    this.values.delete(key);
+  }
+}
+
+describe('createPlayerDataStore', () => {
+  it('does not touch persistent storage without consent and keeps the session recoverable in memory', () => {
+    const storage = new TrackingStorage();
+    const store = createPlayerDataStore(storage);
+    const session = createSession();
+
+    expect(store.saveSession(session, false)).toEqual({ ok: true, mode: 'memory' });
+    expect(storage.writes).toBe(0);
+    expect(store.loadSession()).toMatchObject({ ok: true, mode: 'memory', session });
+    expect(storage.reads).toBe(0);
+  });
+
+  it('persists an explicitly consented versioned session and restores it', () => {
+    const storage = new TrackingStorage();
+    const store = createPlayerDataStore(storage);
+    const session = createSession();
+
+    expect(store.saveSession(session, true)).toEqual({ ok: true, mode: 'persistent' });
+    expect(JSON.parse([...storage.values.values()][0])).toMatchObject({ schemaVersion: 1 });
+    expect(store.loadSession()).toEqual({ ok: true, mode: 'persistent', session });
+  });
+
+  it('recovers a consented in-progress session from a new store instance', () => {
+    const storage = new TrackingStorage();
+    const session = createSession();
+    createPlayerDataStore(storage).saveSession(session, true);
+
+    expect(createPlayerDataStore(storage).loadSession())
+      .toEqual({ ok: true, mode: 'persistent', session });
+  });
+
+  it('falls back to memory when persistent writes or reads throw', () => {
+    const writeStorage = new TrackingStorage();
+    writeStorage.fail = 'setItem';
+    const writeStore = createPlayerDataStore(writeStorage);
+    const session = createSession();
+
+    expect(writeStore.saveSession(session, true)).toMatchObject({ ok: true, mode: 'memory' });
+    expect(writeStore.loadSession()).toMatchObject({ ok: true, mode: 'memory', session });
+
+    const readStorage = new TrackingStorage();
+    const readStore = createPlayerDataStore(readStorage);
+    expect(readStore.saveSession(session, true)).toMatchObject({ ok: true, mode: 'persistent' });
+    readStorage.fail = 'getItem';
+    expect(readStore.loadSession()).toMatchObject({ ok: true, mode: 'memory', session });
+  });
+
+  it('does not revive a stale memory copy after persistent data was removed externally', () => {
+    const storage = new TrackingStorage();
+    const store = createPlayerDataStore(storage);
+    store.saveSession(createSession(), true);
+    storage.values.clear();
+
+    expect(store.loadSession()).toMatchObject({ ok: true, mode: 'persistent', session: undefined });
+    storage.fail = 'getItem';
+    expect(store.loadSession()).toMatchObject({ ok: true, mode: 'memory', session: undefined });
+  });
+
+  it('rejects malformed versioned data from persistent storage', () => {
+    const storage = new TrackingStorage();
+    createPlayerDataStore(storage).saveSession(createSession(), true);
+    const key = [...storage.values.keys()][0];
+    storage.values.set(key, JSON.stringify({ schemaVersion: 1, state: { schemaVersion: 1 } }));
+
+    expect(createPlayerDataStore(storage).loadSession()).toMatchObject({
+      ok: true,
+      mode: 'memory',
+      session: undefined,
+      error: expect.any(String),
+    });
+  });
+
+  it('deletes one session and clears all app data in persistent and memory modes', () => {
+    const storage = new TrackingStorage();
+    const store = createPlayerDataStore(storage);
+    const session = createSession();
+    store.saveSession(session, true);
+
+    expect(store.deleteSession()).toEqual({ ok: true, mode: 'persistent' });
+    expect(store.loadSession()).toMatchObject({ ok: true, session: undefined });
+
+    store.saveSession(session, true);
+    storage.fail = 'removeItem';
+    expect(store.clearAll()).toMatchObject({ ok: true, mode: 'memory' });
+    expect(store.loadSession()).toMatchObject({ ok: true, mode: 'memory', session: undefined });
+  });
+});
+
+describe('exportSession', () => {
+  it('exports only documented fields and recursively redacts player text', () => {
+    const session = createSession();
+    const input = {
+      ...session,
+      state: { ...session.state, runtime: { timerHandle: 99 } },
+      secret: 'must-not-export@example.com',
+    } as GameSnapshotV1;
+    const before = Date.now();
+
+    const exported = JSON.parse(exportSession(input)) as Record<string, unknown>;
+
+    expect(Date.parse(exported.exportedAt as string)).toBeGreaterThanOrEqual(before);
+    expect(exported).toMatchObject({
+      schemaVersion: 1,
+      fieldDictionary: {
+        schemaVersion: expect.any(String),
+        exportedAt: expect.any(String),
+        session: expect.any(String),
+      },
+      session: {
+        schemaVersion: 1,
+        state: {
+          tags: ['身份证 [REDACTED]'],
+          config: { nickname: '备用邮箱 [REDACTED]' },
+          submissions: { question: '电话 [REDACTED]' },
+        },
+      },
+    });
+    const exportedSession = exported.session as GameSnapshotV1;
+    expect(exportedSession.state.seats[0].name).toBe('联系 [REDACTED]');
+    expect(exportedSession.state.messages[0].text).toBe('写信到 [REDACTED]');
+    expect(JSON.stringify(exported)).not.toContain('nested@example.com');
+    expect(JSON.stringify(exported)).not.toContain('runtime');
+    expect(JSON.stringify(exported)).not.toContain('must-not-export@example.com');
+    expect(session.state.messages[0].text).toContain('nested@example.com');
+  });
+});
