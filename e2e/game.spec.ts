@@ -1,5 +1,9 @@
 import { expect, test, type Page, type TestInfo } from '@playwright/test';
 
+const APP_SESSION_KEY = 'whos-real:player-session:v1';
+
+type HealthPhase = 'intro' | 'vote' | 'reveal';
+
 function observeBrowserFailures(page: Page): string[] {
   const failures: string[] = [];
   page.on('pageerror', (error) => failures.push(`pageerror: ${error.message}`));
@@ -17,6 +21,45 @@ async function expectHealthyViewport(page: Page, browserFailures: string[]) {
   expect(viewport.scrollWidth, `horizontal overflow: ${JSON.stringify(viewport)}`)
     .toBeLessThanOrEqual(viewport.innerWidth);
   expect(browserFailures).toEqual([]);
+}
+
+async function expectPhaseHealthy(
+  page: Page,
+  browserFailures: string[],
+  observedPhases: HealthPhase[],
+  phase: HealthPhase,
+  label: string,
+) {
+  await expect(page.locator('header.phase-header').getByRole('heading', { name: label })).toBeVisible();
+  await expectHealthyViewport(page, browserFailures);
+  observedPhases.push(phase);
+}
+
+async function readAppSession(page: Page): Promise<string | null> {
+  return page.evaluate((key) => window.localStorage.getItem(key), APP_SESSION_KEY);
+}
+
+async function expectNoStoredAppSession(page: Page) {
+  expect(await readAppSession(page)).toBeNull();
+}
+
+async function expectStoredSettlementSession(page: Page) {
+  const serialized = await readAppSession(page);
+  expect(serialized).not.toBeNull();
+  if (serialized === null) throw new Error('Expected the application session to be stored');
+  const session = JSON.parse(serialized);
+  expect(session).toMatchObject({
+    schemaVersion: 1,
+    state: {
+      schemaVersion: 1,
+      phase: 'settlement',
+      result: {
+        revealedSeatId: expect.any(String),
+        finalScore: expect.any(Number),
+      },
+    },
+  });
+  expect(Number.isFinite(session.state.result.finalScore)).toBe(true);
 }
 
 async function enterGame(page: Page, consent: boolean, browserFailures: string[]) {
@@ -40,8 +83,15 @@ async function chooseFirstRadio(page: Page, name: string | RegExp) {
   await expect(option).toBeChecked();
 }
 
-async function completeGame(page: Page, browserFailures: string[]) {
+async function completeGame(
+  page: Page,
+  browserFailures: string[],
+  onCheckpoint?: () => Promise<void>,
+): Promise<HealthPhase[]> {
+  const observedPhases: HealthPhase[] = [];
   await page.getByRole('button', { name: '开始游戏' }).click();
+  await expectPhaseHealthy(page, browserFailures, observedPhases, 'intro', '自我介绍');
+  await onCheckpoint?.();
 
   await page.getByRole('button', { name: /^快捷回复：/ }).first().click();
   await page.getByRole('button', { name: '提交介绍' }).click();
@@ -64,13 +114,19 @@ async function completeGame(page: Page, browserFailures: string[]) {
   await page.getByRole('button', { name: /^快捷回复：/ }).first().click();
   await page.getByRole('button', { name: '提交任务' }).click();
   await page.getByRole('button', { name: '进入投票' }).click();
+  await expectPhaseHealthy(page, browserFailures, observedPhases, 'vote', '最终投票');
+  await onCheckpoint?.();
   await chooseFirstRadio(page, /^投票给：/);
   await page.getByRole('button', { name: '确认投票' }).click();
   await page.getByRole('button', { name: '开始揭晓' }).click();
+  await expectPhaseHealthy(page, browserFailures, observedPhases, 'reveal', '身份揭晓');
+  await onCheckpoint?.();
   await page.getByRole('button', { name: '跳过揭晓' }).click();
 
   await expect(page.getByRole('region', { name: '本局结算' })).toBeVisible();
   await expectHealthyViewport(page, browserFailures);
+  await onCheckpoint?.();
+  return observedPhases;
 }
 
 async function attachSettlementEvidence(page: Page, testInfo: TestInfo) {
@@ -83,13 +139,19 @@ async function attachSettlementEvidence(page: Page, testInfo: TestInfo) {
 test('拒绝授权后用快捷回复完成整局并显示数值得分', async ({ page }, testInfo) => {
   const browserFailures = observeBrowserFailures(page);
   await enterGame(page, false, browserFailures);
-  await completeGame(page, browserFailures);
+  await expectNoStoredAppSession(page);
+  const observedPhases = await completeGame(
+    page,
+    browserFailures,
+    () => expectNoStoredAppSession(page),
+  );
 
   const score = await page.getByRole('meter', { name: '本局得分' }).getAttribute('aria-valuenow');
   expect(score).toMatch(/^\d+$/);
   expect(Number(score)).toBeGreaterThanOrEqual(0);
   expect(Number(score)).toBeLessThanOrEqual(100);
   await expect(page.getByText('本局数据仅保留在当前页面内存中，关闭页面后不会恢复。')).toBeVisible();
+  expect(observedPhases).toEqual(['intro', 'vote', 'reveal']);
   await attachSettlementEvidence(page, testInfo);
   expect(browserFailures).toEqual([]);
 });
@@ -97,9 +159,10 @@ test('拒绝授权后用快捷回复完成整局并显示数值得分', async ({
 test('同意授权后可查看、导出并删除保存的本局数据', async ({ page }, testInfo) => {
   const browserFailures = observeBrowserFailures(page);
   await enterGame(page, true, browserFailures);
-  await completeGame(page, browserFailures);
+  const observedPhases = await completeGame(page, browserFailures);
 
   await expect(page.getByText('本局数据已保存在此设备。')).toBeVisible();
+  await expectStoredSettlementSession(page);
   await page.getByRole('button', { name: '查看本局数据' }).click();
   await expect(page.getByRole('region', { name: '本局数据详情' })).toContainText('"schemaVersion": 1');
   await expectHealthyViewport(page, browserFailures);
@@ -115,6 +178,8 @@ test('同意授权后可查看、导出并删除保存的本局数据', async ({
 
   await page.getByRole('button', { name: '删除本局数据' }).click();
   await expect(page.getByRole('status')).toHaveText('本局数据已删除（设备持久数据）。');
+  await expectNoStoredAppSession(page);
+  expect(observedPhases).toEqual(['intro', 'vote', 'reveal']);
   await attachSettlementEvidence(page, testInfo);
   await expectHealthyViewport(page, browserFailures);
 });
