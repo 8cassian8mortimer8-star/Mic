@@ -1,4 +1,4 @@
-import { restoreSnapshot, type GameSnapshotV1 } from '../game/gameMachine';
+import { restoreSnapshot, toSnapshot, type GameSnapshotV1 } from '../game/gameMachine';
 import { redactPersonalData } from './privacy';
 
 const SESSION_STORAGE_KEY = 'whos-real:player-session:v1';
@@ -33,15 +33,11 @@ function cloneSession(session: GameSnapshotV1): GameSnapshotV1 {
   return structuredClone(session);
 }
 
-function isGameSnapshotV1(value: unknown): value is GameSnapshotV1 {
-  if (typeof value !== 'object' || value === null) return false;
-  const snapshot = value as { schemaVersion?: unknown; state?: { schemaVersion?: unknown } };
-  if (snapshot.schemaVersion !== 1 || snapshot.state?.schemaVersion !== 1) return false;
+function parseGameSnapshotV1(value: unknown): GameSnapshotV1 | undefined {
   try {
-    restoreSnapshot(value as GameSnapshotV1);
-    return true;
+    return toSnapshot(restoreSnapshot(value as GameSnapshotV1));
   } catch {
-    return false;
+    return undefined;
   }
 }
 
@@ -98,7 +94,8 @@ export function createPlayerDataStore(storage: StorageLike): PlayerDataStore {
           return { ok: true, mode: 'persistent', session: undefined };
         }
         const parsed: unknown = JSON.parse(serialized);
-        if (!isGameSnapshotV1(parsed)) {
+        const parsedSession = parseGameSnapshotV1(parsed);
+        if (!parsedSession) {
           return {
             ok: true,
             mode: 'memory',
@@ -106,7 +103,7 @@ export function createPlayerDataStore(storage: StorageLike): PlayerDataStore {
             error: STORED_SESSION_INVALID,
           };
         }
-        const session = cloneSession(parsed);
+        const session = cloneSession(parsedSession);
         memory.set(SESSION_STORAGE_KEY, session);
         return { ok: true, mode: 'persistent', session: cloneSession(session) };
       } catch {
@@ -123,48 +120,195 @@ export function createPlayerDataStore(storage: StorageLike): PlayerDataStore {
   };
 }
 
-function redactRecursively(value: unknown): unknown {
-  if (typeof value === 'string') return redactPersonalData(value);
-  if (Array.isArray(value)) return value.map(redactRecursively);
-  if (typeof value !== 'object' || value === null) return value;
-  return Object.fromEntries(
-    Object.entries(value).map(([key, nestedValue]) => [key, redactRecursively(nestedValue)]),
-  );
+interface ExportedPersonaV1 {
+  id: string;
+  name: string;
+  description: string;
+  tags: string[];
 }
 
-function documentedSessionFields(session: GameSnapshotV1): GameSnapshotV1 {
+interface ExportedSeatV1 {
+  id: string;
+  name: string;
+  persona?: ExportedPersonaV1;
+  isHuman: boolean;
+  isReady: boolean;
+}
+
+interface ExportedMessageV1 {
+  id: string;
+  seatId: string;
+  text: string;
+  createdAt: number;
+}
+
+interface ExportedGameStateV1 {
+  schemaVersion: 1;
+  phase: GameSnapshotV1['state']['phase'];
+  seats: ExportedSeatV1[];
+  messages: ExportedMessageV1[];
+  tags: string[];
+  votes: Record<string, string>;
+  score: number;
+  randomSeed: number;
+  timing: { phaseStartedAt: number; phaseEndsAt?: number; elapsedMs: number };
+  consent: { audioEnabled: boolean; dataCollectionAllowed: boolean };
+  result?: { revealedSeatId: string; winnerSeatId?: string; finalScore: number };
+  startedAt: number;
+  humanSeatId: string;
+  config: { nickname: string; avatarId: string; consent: boolean; seed: number };
+  actions: Array<{ type: GameSnapshotV1['state']['actions'][number]['type']; atMs: number }>;
+  offeredProbeIds: string[];
+  selectedProbeId?: string;
+  selectedTargetSeatId?: string;
+  questionerSeatId?: string;
+  selectedTag?: string;
+  selectedTaskId?: string;
+  submissions: Partial<Record<'intro' | 'probe' | 'question' | 'task', string>>;
+  suspicion: Record<string, number>;
+  decisionTimesMs: number[];
+  tagRevisionCount: number;
+  bestDisguisedAiId?: string;
+  scoreBreakdown?: {
+    hiding: number;
+    identification: number;
+    completion: number;
+    naturalness: number;
+    total: number;
+    reasons: string[];
+  };
+  profileReadyResult?: {
+    decisionTimesMs: number[];
+    tagRevisionCount: number;
+    aiRecognition: { correct: number; total: number };
+  };
+}
+
+interface ExportedGameSnapshotV1 {
+  schemaVersion: 1;
+  state: ExportedGameStateV1;
+}
+
+function serializePersona(persona: NonNullable<GameSnapshotV1['state']['seats'][number]['persona']>): ExportedPersonaV1 {
+  return {
+    id: persona.id,
+    name: redactPersonalData(persona.name),
+    description: redactPersonalData(persona.description),
+    tags: persona.tags.map(redactPersonalData),
+  };
+}
+
+function serializeSeat(seat: GameSnapshotV1['state']['seats'][number]): ExportedSeatV1 {
+  return {
+    id: seat.id,
+    name: redactPersonalData(seat.name),
+    ...(seat.persona ? { persona: serializePersona(seat.persona) } : {}),
+    isHuman: seat.isHuman,
+    isReady: seat.isReady,
+  };
+}
+
+function serializeMessage(message: GameSnapshotV1['state']['messages'][number]): ExportedMessageV1 {
+  return {
+    id: message.id,
+    seatId: message.seatId,
+    text: redactPersonalData(message.text),
+    createdAt: message.createdAt,
+  };
+}
+
+function serializeSubmissions(
+  submissions: GameSnapshotV1['state']['submissions'],
+): ExportedGameStateV1['submissions'] {
+  return {
+    ...(submissions.intro === undefined ? {} : { intro: redactPersonalData(submissions.intro) }),
+    ...(submissions.probe === undefined ? {} : { probe: redactPersonalData(submissions.probe) }),
+    ...(submissions.question === undefined ? {} : { question: redactPersonalData(submissions.question) }),
+    ...(submissions.task === undefined ? {} : { task: redactPersonalData(submissions.task) }),
+  };
+}
+
+function serializeScoreBreakdown(
+  scoreBreakdown: NonNullable<GameSnapshotV1['state']['scoreBreakdown']>,
+): NonNullable<ExportedGameStateV1['scoreBreakdown']> {
+  return {
+    hiding: scoreBreakdown.hiding,
+    identification: scoreBreakdown.identification,
+    completion: scoreBreakdown.completion,
+    naturalness: scoreBreakdown.naturalness,
+    total: scoreBreakdown.total,
+    reasons: scoreBreakdown.reasons.map(redactPersonalData),
+  };
+}
+
+function serializeProfileReadyResult(
+  profile: NonNullable<GameSnapshotV1['state']['profileReadyResult']>,
+): NonNullable<ExportedGameStateV1['profileReadyResult']> {
+  return {
+    decisionTimesMs: [...profile.decisionTimesMs],
+    tagRevisionCount: profile.tagRevisionCount,
+    aiRecognition: {
+      correct: profile.aiRecognition.correct,
+      total: profile.aiRecognition.total,
+    },
+  };
+}
+
+function documentedSessionFields(session: GameSnapshotV1): ExportedGameSnapshotV1 {
   const state = session.state;
   return {
     schemaVersion: 1,
     state: {
       schemaVersion: 1,
       phase: state.phase,
-      seats: state.seats,
-      messages: state.messages,
-      tags: state.tags,
-      votes: state.votes,
+      seats: state.seats.map(serializeSeat),
+      messages: state.messages.map(serializeMessage),
+      tags: state.tags.map(redactPersonalData),
+      votes: Object.fromEntries(Object.entries(state.votes).map(([seatId, targetId]) => [seatId, targetId])),
       score: state.score,
       randomSeed: state.randomSeed,
-      timing: state.timing,
-      consent: state.consent,
-      result: state.result,
+      timing: {
+        phaseStartedAt: state.timing.phaseStartedAt,
+        ...(state.timing.phaseEndsAt === undefined ? {} : { phaseEndsAt: state.timing.phaseEndsAt }),
+        elapsedMs: state.timing.elapsedMs,
+      },
+      consent: {
+        audioEnabled: state.consent.audioEnabled,
+        dataCollectionAllowed: state.consent.dataCollectionAllowed,
+      },
+      ...(state.result ? {
+        result: {
+          revealedSeatId: state.result.revealedSeatId,
+          ...(state.result.winnerSeatId === undefined ? {} : { winnerSeatId: state.result.winnerSeatId }),
+          finalScore: state.result.finalScore,
+        },
+      } : {}),
       startedAt: state.startedAt,
       humanSeatId: state.humanSeatId,
-      config: state.config,
-      actions: state.actions,
-      offeredProbeIds: state.offeredProbeIds,
-      selectedProbeId: state.selectedProbeId,
-      selectedTargetSeatId: state.selectedTargetSeatId,
-      questionerSeatId: state.questionerSeatId,
-      selectedTag: state.selectedTag,
-      selectedTaskId: state.selectedTaskId,
-      submissions: state.submissions,
-      suspicion: state.suspicion,
-      decisionTimesMs: state.decisionTimesMs,
+      config: {
+        nickname: redactPersonalData(state.config.nickname),
+        avatarId: state.config.avatarId,
+        consent: state.config.consent,
+        seed: state.config.seed,
+      },
+      actions: state.actions.map((action) => ({ type: action.type, atMs: action.atMs })),
+      offeredProbeIds: [...state.offeredProbeIds],
+      ...(state.selectedProbeId === undefined ? {} : { selectedProbeId: state.selectedProbeId }),
+      ...(state.selectedTargetSeatId === undefined ? {} : { selectedTargetSeatId: state.selectedTargetSeatId }),
+      ...(state.questionerSeatId === undefined ? {} : { questionerSeatId: state.questionerSeatId }),
+      ...(state.selectedTag === undefined ? {} : { selectedTag: redactPersonalData(state.selectedTag) }),
+      ...(state.selectedTaskId === undefined ? {} : { selectedTaskId: state.selectedTaskId }),
+      submissions: serializeSubmissions(state.submissions),
+      suspicion: Object.fromEntries(Object.entries(state.suspicion).map(([seatId, score]) => [seatId, score])),
+      decisionTimesMs: [...state.decisionTimesMs],
       tagRevisionCount: state.tagRevisionCount,
-      bestDisguisedAiId: state.bestDisguisedAiId,
-      scoreBreakdown: state.scoreBreakdown,
-      profileReadyResult: state.profileReadyResult,
+      ...(state.bestDisguisedAiId === undefined ? {} : { bestDisguisedAiId: state.bestDisguisedAiId }),
+      ...(state.scoreBreakdown === undefined ? {} : {
+        scoreBreakdown: serializeScoreBreakdown(state.scoreBreakdown),
+      }),
+      ...(state.profileReadyResult === undefined ? {} : {
+        profileReadyResult: serializeProfileReadyResult(state.profileReadyResult),
+      }),
     },
   };
 }
@@ -178,7 +322,7 @@ export function exportSession(session: GameSnapshotV1): string {
       exportedAt: 'UTC time when this local export was created.',
       session: 'Recoverable versioned game session with personal data redacted.',
     },
-    session: redactRecursively(documentedSessionFields(session)),
+    session: documentedSessionFields(session),
   };
 
   return JSON.stringify(payload, null, 2);

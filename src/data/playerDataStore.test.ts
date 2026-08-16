@@ -144,6 +144,28 @@ describe('createPlayerDataStore', () => {
     });
   });
 
+  it('rejects snapshots that look versioned but omit required recoverable state', () => {
+    const requiredFields = ['messages', 'timing', 'config'] as const;
+
+    for (const field of requiredFields) {
+      const storage = new TrackingStorage();
+      createPlayerDataStore(storage).saveSession(createSession(), true);
+      const key = [...storage.values.keys()][0];
+      const malformed = structuredClone(createSession()) as unknown as {
+        state: Partial<GameSnapshotV1['state']>;
+      };
+      delete malformed.state[field];
+      storage.values.set(key, JSON.stringify(malformed));
+
+      expect(createPlayerDataStore(storage).loadSession()).toMatchObject({
+        ok: true,
+        mode: 'memory',
+        session: undefined,
+        error: expect.any(String),
+      });
+    }
+  });
+
   it('deletes one session and clears all app data in persistent and memory modes', () => {
     const storage = new TrackingStorage();
     const store = createPlayerDataStore(storage);
@@ -196,5 +218,33 @@ describe('exportSession', () => {
     expect(JSON.stringify(exported)).not.toContain('runtime');
     expect(JSON.stringify(exported)).not.toContain('must-not-export@example.com');
     expect(session.state.messages[0].text).toContain('nested@example.com');
+  });
+
+  it('drops unknown fields nested inside every exported object boundary', () => {
+    const input = structuredClone(createSession()) as GameSnapshotV1;
+    Object.assign(input.state.seats[0], { privateNote: 'seat-must-not-export' });
+    Object.assign(input.state.messages[0], { metadata: { note: 'message-must-not-export' } });
+    Object.assign(input.state.config, { privateNote: 'config-must-not-export' });
+    input.state.actions = [{
+      type: 'ADVANCE',
+      atMs: 20,
+      internal: 'action-must-not-export',
+    } as GameSnapshotV1['state']['actions'][number]];
+    input.state.profileReadyResult = {
+      decisionTimesMs: [20],
+      tagRevisionCount: 1,
+      aiRecognition: { correct: 1, total: 1, privateNote: 'profile-must-not-export' },
+    } as GameSnapshotV1['state']['profileReadyResult'];
+
+    const exported = JSON.parse(exportSession(input)) as {
+      session: GameSnapshotV1;
+    };
+
+    expect(exported.session.state.seats[0]).not.toHaveProperty('privateNote');
+    expect(exported.session.state.messages[0]).not.toHaveProperty('metadata');
+    expect(exported.session.state.config).not.toHaveProperty('privateNote');
+    expect(exported.session.state.actions[0]).not.toHaveProperty('internal');
+    expect(exported.session.state.profileReadyResult?.aiRecognition).not.toHaveProperty('privateNote');
+    expect(JSON.stringify(exported)).not.toContain('must-not-export');
   });
 });

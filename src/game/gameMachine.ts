@@ -539,14 +539,161 @@ export function toSnapshot(state: GameMachineState): GameSnapshotV1 {
   return structuredClone({ schemaVersion: 1 as const, state: serializableState });
 }
 
+type UnknownRecord = Record<string, unknown>;
+
+function isRecord(value: unknown): value is UnknownRecord {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function isFiniteNumber(value: unknown): value is number {
+  return typeof value === 'number' && Number.isFinite(value);
+}
+
+function isStringArray(value: unknown): value is string[] {
+  return Array.isArray(value) && value.every((item) => typeof item === 'string');
+}
+
+function isNumberArray(value: unknown): value is number[] {
+  return Array.isArray(value) && value.every(isFiniteNumber);
+}
+
+function isStringRecord(value: unknown): value is Record<string, string> {
+  return isRecord(value) && Object.values(value).every((item) => typeof item === 'string');
+}
+
+function isNumberRecord(value: unknown): value is Record<string, number> {
+  return isRecord(value) && Object.values(value).every(isFiniteNumber);
+}
+
+function isOptionalString(record: UnknownRecord, key: string): boolean {
+  return record[key] === undefined || typeof record[key] === 'string';
+}
+
+function isPersona(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.name === 'string'
+    && typeof value.description === 'string'
+    && isStringArray(value.tags);
+}
+
+function isSeat(value: unknown): value is Seat {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.name === 'string'
+    && typeof value.isHuman === 'boolean'
+    && typeof value.isReady === 'boolean'
+    && (value.persona === undefined || isPersona(value.persona));
+}
+
+function isMessage(value: unknown): value is Message {
+  return isRecord(value)
+    && typeof value.id === 'string'
+    && typeof value.seatId === 'string'
+    && typeof value.text === 'string'
+    && isFiniteNumber(value.createdAt);
+}
+
+function isTiming(value: unknown): boolean {
+  return isRecord(value)
+    && isFiniteNumber(value.phaseStartedAt)
+    && isFiniteNumber(value.elapsedMs)
+    && (value.phaseEndsAt === undefined || isFiniteNumber(value.phaseEndsAt));
+}
+
+function isConsent(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.audioEnabled === 'boolean'
+    && typeof value.dataCollectionAllowed === 'boolean';
+}
+
+function isGameResult(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.revealedSeatId === 'string'
+    && isOptionalString(value, 'winnerSeatId')
+    && isFiniteNumber(value.finalScore);
+}
+
+function isConfig(value: unknown): boolean {
+  return isRecord(value)
+    && typeof value.nickname === 'string'
+    && typeof value.avatarId === 'string'
+    && typeof value.consent === 'boolean'
+    && isFiniteNumber(value.seed);
+}
+
+function isMachineEvent(value: unknown): boolean {
+  return isRecord(value) && typeof value.type === 'string' && isFiniteNumber(value.atMs);
+}
+
+function isSubmissions(value: unknown): boolean {
+  if (!isRecord(value)) return false;
+  const allowedKeys = new Set(['intro', 'probe', 'question', 'task']);
+  return Object.entries(value).every(([key, text]) => allowedKeys.has(key) && typeof text === 'string');
+}
+
+function isScoreBreakdown(value: unknown): boolean {
+  return isRecord(value)
+    && isFiniteNumber(value.hiding)
+    && isFiniteNumber(value.identification)
+    && isFiniteNumber(value.completion)
+    && isFiniteNumber(value.naturalness)
+    && isFiniteNumber(value.total)
+    && isStringArray(value.reasons);
+}
+
+function isProfileReadyResult(value: unknown): boolean {
+  if (!isRecord(value) || !isRecord(value.aiRecognition)) return false;
+  return isNumberArray(value.decisionTimesMs)
+    && isFiniteNumber(value.tagRevisionCount)
+    && isFiniteNumber(value.aiRecognition.correct)
+    && isFiniteNumber(value.aiRecognition.total);
+}
+
+function isRecoverableState(value: unknown): value is GameSnapshotV1['state'] {
+  if (!isRecord(value) || value.schemaVersion !== 1 || value.runtime !== undefined) return false;
+  if (typeof value.phase !== 'string' || !PHASES.includes(value.phase as Phase)) return false;
+  if (!Array.isArray(value.seats) || value.seats.length !== 6 || !value.seats.every(isSeat)) return false;
+  if (!Array.isArray(value.messages) || !value.messages.every(isMessage)) return false;
+  if (!isStringArray(value.tags) || !isStringRecord(value.votes)) return false;
+  if (!isFiniteNumber(value.score) || !isFiniteNumber(value.randomSeed)) return false;
+  if (!isTiming(value.timing) || !isConsent(value.consent)) return false;
+  if (value.result !== undefined && !isGameResult(value.result)) return false;
+  if (!isFiniteNumber(value.startedAt) || typeof value.humanSeatId !== 'string') return false;
+  if (!isConfig(value.config)) return false;
+  if (!Array.isArray(value.actions) || !value.actions.every(isMachineEvent)) return false;
+  if (value.offeredProbeIds !== undefined && !isStringArray(value.offeredProbeIds)) return false;
+  if (!isOptionalString(value, 'selectedProbeId')
+    || !isOptionalString(value, 'selectedTargetSeatId')
+    || !isOptionalString(value, 'questionerSeatId')
+    || !isOptionalString(value, 'selectedTag')
+    || !isOptionalString(value, 'selectedTaskId')
+    || !isOptionalString(value, 'bestDisguisedAiId')) return false;
+  if (!isSubmissions(value.submissions) || !isNumberRecord(value.suspicion)) return false;
+  if (!isNumberArray(value.decisionTimesMs) || !isFiniteNumber(value.tagRevisionCount)) return false;
+  if (value.scoreBreakdown !== undefined && !isScoreBreakdown(value.scoreBreakdown)) return false;
+  if (value.profileReadyResult !== undefined && !isProfileReadyResult(value.profileReadyResult)) return false;
+
+  const seatIds = value.seats.map((seat) => seat.id);
+  const humanSeats = value.seats.filter((seat) => seat.isHuman);
+  return new Set(seatIds).size === 6
+    && humanSeats.length === 1
+    && humanSeats[0].id === value.humanSeatId
+    && value.messages.every((message) => seatIds.includes(message.seatId));
+}
+
 export function restoreSnapshot(snapshot: GameSnapshotV1): GameMachineState {
-  if (snapshot.schemaVersion !== 1 || snapshot.state.schemaVersion !== 1) {
+  const candidate: unknown = snapshot;
+  if (!isRecord(candidate)
+    || candidate.schemaVersion !== 1
+    || !isRecord(candidate.state)
+    || candidate.state.schemaVersion !== 1) {
     throw new Error('Unsupported game snapshot schema version');
   }
-  if (!PHASES.includes(snapshot.state.phase) || snapshot.state.seats.length !== 6) {
+  if (!isRecoverableState(candidate.state)) {
     throw new Error('Invalid game snapshot');
   }
-  const restored = structuredClone(snapshot.state) as GameMachineState;
+  const restored = structuredClone(candidate.state) as GameMachineState;
   return {
     ...restored,
     offeredProbeIds: Array.isArray(restored.offeredProbeIds) ? [...restored.offeredProbeIds] : [],
