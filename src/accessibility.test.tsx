@@ -13,6 +13,10 @@ import { ReplyComposer } from './components/ReplyComposer';
 import { createPlayerDataStore, type StorageLike } from './data/playerDataStore';
 import { createGame, toSnapshot } from './game/gameMachine';
 
+vi.mock('./scene3d/TavernView', () => ({
+  TavernView: () => <div data-testid="3d-tavern" />,
+}));
+
 afterEach(cleanup);
 
 const memoryStorage: StorageLike = {

@@ -193,10 +193,11 @@ pre {
 }
 
 .app-shell {
-  width: min(100%, 90rem);
+  position: relative;
+  width: 100%;
   min-height: 100vh;
-  margin: 0 auto;
-  padding: 1rem;
+  margin: 0;
+  padding: 0;
 }
 
 .app-masthead {
@@ -611,13 +612,13 @@ pre {
 
 /* --- 3D 酒馆视图（feature/ui-ux-redesign） --- */
 .tavern-view {
-  position: relative;
-  width: 100%;
-  height: min(72vh, 660px);
-  min-height: 360px;
-  border-radius: 12px;
+  position: fixed;
+  inset: 0;
+  width: 100vw;
+  height: 100vh;
   overflow: hidden;
   background: #0b0f1a;
+  z-index: 0;
 }
 .tavern-view canvas {
   display: block;
@@ -690,17 +691,25 @@ pre {
   font-weight: 700;
 }
 
-/* 2D / 3D 视图切换 */
-.view-toggle {
-  padding: 6px 12px;
-  background: rgba(16, 23, 40, 0.72);
-  color: #8aa3c8;
-  border: 1px solid #2a3b5c;
-  border-radius: 8px;
-  cursor: pointer;
-  font-size: 13px;
+.experience-overlay {
+  position: relative;
+  z-index: 2;
+  width: min(100%, 90rem);
+  margin-inline: auto;
+  padding: 1rem;
 }
-.view-toggle[aria-pressed='true'] {
-  color: #36f5e4;
-  border-color: #36f5e4;
+
+.experience-overlay :where(.panel, .entry-panel, .game-stage) {
+  background: rgba(11, 15, 26, 0.82);
+  backdrop-filter: blur(12px);
+}
+
+.tavern-loading {
+  position: fixed;
+  inset: 0;
+  z-index: 10;
+  display: grid;
+  place-items: center;
+  color: #f4ead8;
+  background: #0b0f1a;
 }

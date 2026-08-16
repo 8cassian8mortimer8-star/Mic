@@ -3,6 +3,7 @@ import { defineConfig } from '@playwright/test';
 export default defineConfig({
   testDir: '.',
   testMatch: ['e2e/**/*.spec.ts', 'tests/**/*.e2e.ts'],
+  testIgnore: ['.worktrees/**'],
   timeout: 30_000,
   projects: [
     {

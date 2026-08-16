@@ -29,7 +29,7 @@ function useNow(intervalMs: number): number {
 }
 
 export interface TavernViewProps {
-  game: GameMachineState;
+  game?: GameMachineState;
 }
 
 /**
@@ -41,22 +41,25 @@ export function TavernView({ game }: TavernViewProps) {
   const nowMs = useNow(500);
 
   const seats = useMemo<SceneSeat[]>(
-    () =>
-      game.seats.map((seat, index) => ({
+    () => game
+      ? game.seats.map((seat, index) => ({
         id: seat.id,
         name: seat.name,
         isHuman: seat.isHuman,
         accent: seat.isHuman ? '#ffb454' : SEAT_ACCENTS[index % SEAT_ACCENTS.length],
         anim: deriveSeatAnim(game, seat.id, nowMs),
-      })),
+      }))
+      : [],
     [game, nowMs],
   );
 
   const awaitingHuman =
-    (game.phase === 'vote' && game.votes[game.humanSeatId] === undefined) ||
-    (game.phase === 'intro' && game.submissions.intro === undefined) ||
-    (game.phase === 'question2' && game.submissions.question === undefined) ||
-    (game.phase === 'task' && game.submissions.task === undefined);
+    game !== undefined && (
+      (game.phase === 'vote' && game.votes[game.humanSeatId] === undefined) ||
+      (game.phase === 'intro' && game.submissions.intro === undefined) ||
+      (game.phase === 'question2' && game.submissions.question === undefined) ||
+      (game.phase === 'task' && game.submissions.task === undefined)
+    );
 
   return (
     <div className="tavern-view">
@@ -64,7 +67,7 @@ export function TavernView({ game }: TavernViewProps) {
       {/* 屏幕空间极简 HUD */}
       <div className="tavern-hud" aria-live="polite">
         <div className="tavern-hud__turn">
-          <span className="tavern-hud__phase">{PHASE_LABEL[game.phase]}</span>
+          <span className="tavern-hud__phase">{game ? PHASE_LABEL[game.phase] : '酒馆入口'}</span>
           {awaitingHuman ? <span className="tavern-hud__cue">轮到你了</span> : null}
         </div>
         <button

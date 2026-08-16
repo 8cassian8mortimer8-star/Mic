@@ -29,7 +29,7 @@ import {
   type PersonaGenerator,
 } from './game/personaOrchestrator';
 
-// 3D 酒馆视图按需懒加载（仅切到 3D 时才载入 three.js，保住 2D 与离线默认路径）
+// 3D 酒馆是唯一视觉体验；代码分包只用于缩短启动脚本解析时间。
 const TavernView = lazy(() =>
   import('./scene3d/TavernView').then((module) => ({ default: module.TavernView })),
 );
@@ -83,7 +83,6 @@ export function App({ storage, personaEngine, personaDelay, audioEngine }: AppPr
   >({ status: 'checking' });
   const [consent, setConsent] = useState<boolean>();
   const [game, setGame] = useState<GameMachineState>();
-  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const [aiStatus, setAiStatus] = useState('AI 已就绪');
   const [audioMuted, setAudioMuted] = useState(false);
   const [persistenceResult, setPersistenceResult] = useState<StoreResult>();
@@ -286,35 +285,36 @@ export function App({ storage, personaEngine, personaDelay, audioEngine }: AppPr
 
   return (
     <main className="app-shell" aria-labelledby="app-title">
-      <header className="app-masthead">
-        <img src="/assets/avatars/main-ip-huobao.webp" alt="活宝乐子人主形象" width="128" height="128" />
-        <div>
-          <p className="eyebrow">SOCIAL TURING LAB / 06 SEATS</p>
-          <h1 id="app-title">谁是真人</h1>
-        </div>
-        <button className="mute-control" type="button" aria-pressed={audioMuted} onClick={toggleAudio}>
-          {audioMuted ? '开启声音' : '静音'}
-        </button>
-        {game ? (
-          <button
-            className="view-toggle"
-            type="button"
-            aria-pressed={viewMode === '3d'}
-            onClick={() => setViewMode((mode) => (mode === '3d' ? '2d' : '3d'))}
-          >
-            {viewMode === '3d' ? '2D 视图' : '3D 酒馆'}
+      <Suspense fallback={<div className="tavern-loading" role="status">正在开启 3D 酒馆…</div>}>
+        <TavernView game={game} />
+      </Suspense>
+      <div className="experience-overlay">
+        <header className="app-masthead">
+          <img src="/assets/avatars/main-ip-huobao.webp" alt="活宝乐子人主形象" width="128" height="128" />
+          <div>
+            <p className="eyebrow">SOCIAL TURING LAB / 06 SEATS</p>
+            <h1 id="app-title">谁是真人</h1>
+          </div>
+          <button className="mute-control" type="button" aria-pressed={audioMuted} onClick={toggleAudio}>
+            {audioMuted ? '开启声音' : '静音'}
           </button>
+        </header>
+        {recovery.status === 'checking' ? <p role="status">正在检查本地保存数据…</p> : null}
+        {recovery.status === 'available' ? (
+          <RecoveryScreen mode="available" onContinue={continueRecoveredGame} onStartOver={startOver} />
         ) : null}
-      </header>
-      {recovery.status === 'checking' ? <p role="status">正在检查本地保存数据…</p> : null}
-      {recovery.status === 'available' ? (
-        <RecoveryScreen mode="available" onContinue={continueRecoveredGame} onStartOver={startOver} />
-      ) : null}
-      {recovery.status === 'error' ? <RecoveryScreen mode="error" onStartOver={startOver} /> : null}
-      {recovery.status === 'none' && consent === undefined ? <ConsentScreen onContinue={setConsent} /> : null}
-      {recovery.status === 'none' && consent !== undefined && !game ? <LobbyScreen onJoin={joinGame} /> : null}
-      {game ? (
-        <div className="game-stage">
+        {recovery.status === 'error' ? <RecoveryScreen mode="error" onStartOver={startOver} /> : null}
+        {recovery.status === 'none' && consent === undefined ? <ConsentScreen onContinue={setConsent} /> : null}
+        {recovery.status === 'none' && consent !== undefined && !game ? <LobbyScreen onJoin={joinGame} /> : null}
+        {game ? (
+          <div className="game-stage">
+          <div className="sr-only">
+            <SeatLab
+              seats={game.seats}
+              selectedSeatId={game.selectedTargetSeatId}
+              humanAvatarId={game.config.avatarId}
+            />
+          </div>
           <PhaseHeader game={game} />
           {game.phase === 'reveal' ? (
             <RevealStage
@@ -332,17 +332,6 @@ export function App({ storage, personaEngine, personaDelay, audioEngine }: AppPr
             />
           ) : (
             <>
-              {viewMode === '3d' ? (
-                <Suspense fallback={<p role="status">正在加载 3D 酒馆…</p>}>
-                  <TavernView game={game} />
-                </Suspense>
-              ) : (
-                <SeatLab
-                  seats={game.seats}
-                  selectedSeatId={game.selectedTargetSeatId}
-                  humanAvatarId={game.config.avatarId}
-                />
-              )}
               <DialogueStage messages={game.messages} seats={game.seats} aiStatus={aiStatus} />
               <ActionPanel
                 game={game}
@@ -351,8 +340,9 @@ export function App({ storage, personaEngine, personaDelay, audioEngine }: AppPr
               />
             </>
           )}
-        </div>
-      ) : null}
+          </div>
+        ) : null}
+      </div>
     </main>
   );
 }

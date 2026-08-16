@@ -11,6 +11,10 @@ import { createGame, gameReducer, toSnapshot } from './game/gameMachine';
 import { PersonaEngine, type PersonaOutput, type PersonaRequest } from './game/personaEngine';
 import type { AudioEngine, AudioEvent } from './audio/audioEngine';
 
+vi.mock('./scene3d/TavernView', () => ({
+  TavernView: () => <div data-testid="3d-tavern" />,
+}));
+
 afterEach(() => {
   cleanup();
   vi.useRealTimers();
@@ -165,6 +169,13 @@ async function playFromLobbyToSettlement() {
 }
 
 describe('App', () => {
+  it('keeps the 3D tavern present and exposes no 2D view switch', async () => {
+    render(<TestApp storage={new InspectableStorage()} />);
+
+    expect(await screen.findByTestId('3d-tavern')).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /2D|3D 酒馆/ })).not.toBeInTheDocument();
+  });
+
   it('offers to continue an unfinished compatible snapshot and restores through the game action', () => {
     const storage = new InspectableStorage();
     const storeGame = gameReducer(createGame({
