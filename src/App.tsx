@@ -1,10 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { createAudioEngine, type AudioEvent } from './audio/audioEngine';
 import { ActionPanel } from './components/ActionPanel';
 import { ConsentScreen } from './components/ConsentScreen';
 import { DialogueStage } from './components/DialogueStage';
 import { LobbyScreen, type PlayerSetup } from './components/LobbyScreen';
 import { PhaseHeader } from './components/PhaseHeader';
+import { RevealStage } from './components/RevealStage';
 import { SeatLab } from './components/SeatLab';
+import { SettlementScreen } from './components/SettlementScreen';
 import {
   createPlayerDataStore,
   type StorageLike,
@@ -45,12 +48,18 @@ export function App({ storage, personaEngine }: AppProps) {
   const [consent, setConsent] = useState<boolean>();
   const [game, setGame] = useState<GameMachineState>();
   const [aiStatus, setAiStatus] = useState('AI 已就绪');
+  const [audioMuted, setAudioMuted] = useState(false);
   const drafts = useRef<Record<string, string>>({});
   const dataStore = useMemo(
     () => createPlayerDataStore(storage ?? getSafeBrowserStorage()),
     [storage],
   );
   const engine = useMemo(() => personaEngine ?? new PersonaEngine(), [personaEngine]);
+  const audio = useMemo(() => createAudioEngine(), []);
+
+  useEffect(() => () => {
+    void audio.dispose();
+  }, [audio]);
 
   useEffect(() => {
     if (game) dataStore.saveSession(toSnapshot(game), game.config.consent);
@@ -75,6 +84,18 @@ export function App({ storage, personaEngine }: AppProps) {
 
     return () => window.clearTimeout(timer);
   }, [game]);
+
+  useEffect(() => {
+    audio.stopLoops();
+    if (!game) return;
+    if (game.phase === 'lobby') void audio.play('seat:occupied');
+    if (game.phase === 'vote') void audio.play('vote:countdown');
+    if (game.phase === 'settlement') {
+      void audio.play('settlement:result');
+      void audio.play('momentcard:generated');
+    }
+    return () => audio.stopLoops();
+  }, [audio, game?.phase]);
 
   function joinGame(setup: PlayerSetup) {
     setGame(createGame({
@@ -110,23 +131,61 @@ export function App({ storage, personaEngine }: AppProps) {
       .some((message) => message.seatId !== next.humanSeatId);
     setGame(next);
     if (addedAiMessage) void announceAiActivity(next);
+    const eventByAction: Partial<Record<GameMachineAction['type'], AudioEvent>> = {
+      DRAW_PROBE: 'probe:draw',
+      SELECT_TAG: 'tag:placed',
+      CAST_VOTE: 'vote:cast',
+      SUBMIT_INTRO: 'bubble:show',
+      SUBMIT_PLAYER_RESPONSE: 'bubble:show',
+      SUBMIT_TASK: 'bubble:show',
+    };
+    const event = eventByAction[action.type];
+    if (event) void audio.play(event);
+  }
+
+  function toggleAudio() {
+    const nextMuted = !audioMuted;
+    setAudioMuted(nextMuted);
+    audio.setMuted(nextMuted);
+    if (!nextMuted) void audio.play('bubble:show');
   }
 
   return (
     <main aria-labelledby="app-title">
+      <img src="/assets/avatars/main-ip-huobao.webp" alt="活宝乐子人主形象" width="128" height="128" />
       <h1 id="app-title">谁是真人</h1>
+      <button type="button" aria-pressed={audioMuted} onClick={toggleAudio}>
+        {audioMuted ? '开启声音' : '静音'}
+      </button>
       {consent === undefined ? <ConsentScreen onContinue={setConsent} /> : null}
       {consent !== undefined && !game ? <LobbyScreen onJoin={joinGame} /> : null}
       {game ? (
         <>
           <PhaseHeader phase={game.phase} />
-          <SeatLab seats={game.seats} selectedSeatId={game.selectedTargetSeatId} />
-          <DialogueStage messages={game.messages} seats={game.seats} aiStatus={aiStatus} />
-          <ActionPanel
-            game={game}
-            onAction={dispatch}
-            onDraftChange={(text) => { drafts.current[game.phase] = text; }}
-          />
+          {game.phase === 'reveal' ? (
+            <RevealStage
+              seats={game.seats}
+              humanAvatarId={game.config.avatarId}
+              onReveal={() => { void audio.play('reveal:identity'); }}
+              onComplete={() => dispatch({ type: 'ADVANCE' })}
+            />
+          ) : game.phase === 'settlement' ? (
+            <SettlementScreen game={game} dataStore={dataStore} onRestart={() => dispatch({ type: 'RESET' })} />
+          ) : (
+            <>
+              <SeatLab
+                seats={game.seats}
+                selectedSeatId={game.selectedTargetSeatId}
+                humanAvatarId={game.config.avatarId}
+              />
+              <DialogueStage messages={game.messages} seats={game.seats} aiStatus={aiStatus} />
+              <ActionPanel
+                game={game}
+                onAction={dispatch}
+                onDraftChange={(text) => { drafts.current[game.phase] = text; }}
+              />
+            </>
+          )}
         </>
       ) : null}
     </main>

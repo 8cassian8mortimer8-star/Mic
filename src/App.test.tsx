@@ -212,5 +212,8 @@ describe('App', () => {
     expect(screen.getByRole('status')).toHaveTextContent('投票已提交，等待揭晓');
     expect(storage.writes).toBe(0);
     expect(storage.values.size).toBe(0);
+
+    fireEvent.click(screen.getByRole('button', { name: '开始揭晓' }));
+    expect(screen.getAllByRole('heading', { name: '身份揭晓' })).not.toHaveLength(0);
   });
 });

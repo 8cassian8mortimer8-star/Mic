@@ -1,9 +1,10 @@
 import { useState, type FormEvent } from 'react';
 
 const AVATARS = [
-  { id: 'human_1', label: '圆点' },
-  { id: 'human_2', label: '方块' },
-  { id: 'human_3', label: '星形' },
+  { id: 'human_1', label: '短发侦探', src: '/assets/avatars/human-candidate-1.webp' },
+  { id: 'human_2', label: '卷发侦探', src: '/assets/avatars/human-candidate-2.webp' },
+  { id: 'human_3', label: '银发侦探', src: '/assets/avatars/human-candidate-3.webp' },
+  { id: 'human_4', label: '长辫侦探', src: '/assets/avatars/human-candidate-4.webp' },
 ] as const;
 
 type AvatarId = (typeof AVATARS)[number]['id'];
@@ -51,7 +52,8 @@ export function LobbyScreen({ onJoin }: LobbyScreenProps) {
                 checked={avatarId === avatar.id}
                 onChange={() => setAvatarId(avatar.id)}
               />
-              {avatar.label}
+              <img src={avatar.src} alt={`${avatar.label}头像`} width="72" height="72" />
+              <span>{avatar.label}</span>
             </label>
           ))}
         </fieldset>

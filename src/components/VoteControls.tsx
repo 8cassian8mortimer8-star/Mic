@@ -18,7 +18,12 @@ export function VoteControls({ game, onAction }: VoteControlsProps) {
   }
 
   if (hasVoted) {
-    return <p role="status">投票已提交，等待揭晓。</p>;
+    return (
+      <div>
+        <p role="status">投票已提交，等待揭晓。</p>
+        <button type="button" onClick={() => onAction({ type: 'ADVANCE' })}>开始揭晓</button>
+      </div>
+    );
   }
 
   return (
