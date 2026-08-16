@@ -22,11 +22,12 @@ export function ActionPanel({ game, onAction, onDraftChange }: ActionPanelProps)
   } else if (game.phase === 'intro') {
     controls = (
       <ReplyComposer
+        key="intro"
         id="intro-reply"
         label="你的自我介绍"
         quickReplies={quickReplies.intro}
         submitLabel="提交介绍"
-        timeoutText="30 秒后会自动选择一条快捷介绍，保证对局可以继续。"
+        timeoutText="30 秒后提交当前内容；内容为空时采用默认快捷话术。"
         submitted={game.submissions.intro !== undefined}
         nextLabel="进入探测"
         onSubmit={(text) => onAction({ type: 'SUBMIT_INTRO', text })}
@@ -44,11 +45,12 @@ export function ActionPanel({ game, onAction, onDraftChange }: ActionPanelProps)
       <div>
         <p>{questioner?.name ?? '一位玩家'}问：{question?.text}</p>
         <ReplyComposer
+          key="question2"
           id="question-reply"
           label="你的回答"
           quickReplies={quickReplies.question}
           submitLabel="提交回答"
-          timeoutText="30 秒后会采用一条中性的快捷回复。"
+          timeoutText="30 秒后提交当前内容；内容为空时采用默认快捷话术。"
           submitted={game.submissions.question !== undefined}
           nextLabel="进入共创"
           onSubmit={(text) => onAction({ type: 'SUBMIT_PLAYER_RESPONSE', text })}
@@ -64,11 +66,12 @@ export function ActionPanel({ game, onAction, onDraftChange }: ActionPanelProps)
       <div>
         <p>本轮任务：{task?.prompt ?? '用一句自然的话回应大家。'}</p>
         <ReplyComposer
+          key="task"
           id="task-reply"
           label="你的任务回答"
           quickReplies={quickReplies.task}
           submitLabel="提交任务"
-          timeoutText="45 秒后会采用一条快捷任务答案。"
+          timeoutText="45 秒后提交当前内容；内容为空时采用默认快捷话术。"
           submitted={game.submissions.task !== undefined}
           nextLabel="进入投票"
           onSubmit={(text) => onAction({ type: 'SUBMIT_TASK', text })}

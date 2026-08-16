@@ -1,11 +1,12 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react';
 import type { ReactElement } from 'react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { StorageLike } from './data/playerDataStore';
+import { quickReplies } from './game/content';
 import { PersonaEngine, type PersonaOutput } from './game/personaEngine';
 
 afterEach(() => {
@@ -104,6 +105,46 @@ describe('App', () => {
     fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[2]);
     await act(async () => vi.advanceTimersByTime(45_000));
     expect(screen.getByRole('log')).toHaveTextContent(taskReply);
+  });
+
+  it('resets the question draft before task and uses a task default when empty', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    enterIntro(<App storage={new InspectableStorage()} />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
+    fireEvent.click(screen.getByRole('button', { name: '进入探测' }));
+    fireEvent.click(screen.getByRole('button', { name: '抽取问题' }));
+    fireEvent.click(screen.getAllByRole('radio', { name: /^问题：/ })[0]);
+    fireEvent.click(screen.getAllByRole('radio', { name: /^目标：/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '发送探测' }));
+    fireEvent.click(screen.getByRole('radio', { name: '印象：自然' }));
+    fireEvent.click(screen.getByRole('button', { name: '进入追问' }));
+
+    const questionReply = '只属于追问阶段的文字';
+    fireEvent.change(screen.getByRole('textbox', { name: '你的回答' }), {
+      target: { value: questionReply },
+    });
+    fireEvent.click(screen.getByRole('button', { name: '提交回答' }));
+    fireEvent.click(screen.getByRole('button', { name: '进入共创' }));
+
+    expect(screen.getByRole('textbox', { name: '你的任务回答' })).toHaveValue('');
+    await act(async () => vi.advanceTimersByTime(45_000));
+
+    const humanMessages = within(screen.getByRole('log'))
+      .getAllByRole('listitem')
+      .map((item) => item.textContent ?? '')
+      .filter((message) => message.startsWith('小明：'));
+    const taskMessage = humanMessages.at(-1)?.replace('小明：', '');
+    expect(taskMessage).not.toBe(questionReply);
+    expect(quickReplies.task).toContain(taskMessage);
+  });
+
+  it('explains that a deadline keeps current text and defaults only when empty', () => {
+    enterIntro(<App storage={new InspectableStorage()} />);
+
+    expect(screen.getByText('30 秒后提交当前内容；内容为空时采用默认快捷话术。')).toBeInTheDocument();
   });
 
   it('announces when AI dialogue is added after the intro', async () => {
