@@ -7,6 +7,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { StorageLike } from './data/playerDataStore';
 import { quickReplies } from './game/content';
+import { createGame, gameReducer, toSnapshot } from './game/gameMachine';
 import { PersonaEngine, type PersonaOutput } from './game/personaEngine';
 import type { AudioEngine, AudioEvent } from './audio/audioEngine';
 
@@ -122,6 +123,51 @@ function playFromLobbyToSettlement() {
 }
 
 describe('App', () => {
+  it('offers to continue an unfinished compatible snapshot and restores through the game action', () => {
+    const storage = new InspectableStorage();
+    const storeGame = gameReducer(createGame({
+      nickname: '恢复玩家',
+      avatarId: 'human_1',
+      consent: true,
+      seed: 77,
+      startedAt: 1_000,
+    }), { type: 'ADVANCE', at: 1_001 });
+    storage.setItem('whos-real:player-session:v1', JSON.stringify(toSnapshot(storeGame)));
+
+    render(<App storage={storage} />);
+
+    expect(screen.getByRole('heading', { name: '发现未完成对局' })).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '继续对局' }));
+    expect(screen.getByRole('heading', { name: '自我介绍' })).toBeInTheDocument();
+    expect(screen.getByText('恢复玩家')).toBeInTheDocument();
+  });
+
+  it('deletes the unfinished snapshot before starting over', () => {
+    const storage = new InspectableStorage();
+    const unfinished = gameReducer(createGame({
+      nickname: '旧玩家', avatarId: 'human_1', consent: true, seed: 11, startedAt: 1_000,
+    }), { type: 'ADVANCE', at: 1_001 });
+    storage.setItem('whos-real:player-session:v1', JSON.stringify(toSnapshot(unfinished)));
+
+    render(<App storage={storage} />);
+    fireEvent.click(screen.getByRole('button', { name: '重新开始' }));
+
+    expect(storage.values.size).toBe(0);
+    expect(screen.getByRole('heading', { name: '开始之前' })).toBeInTheDocument();
+  });
+
+  it('shows a safe recovery error for an unknown archive and can clear it to start new', () => {
+    const storage = new InspectableStorage();
+    storage.setItem('whos-real:player-session:v1', JSON.stringify({ schemaVersion: 99 }));
+
+    render(<App storage={storage} />);
+
+    expect(screen.getByRole('alert')).toHaveTextContent('无法读取设备上的保存数据');
+    fireEvent.click(screen.getByRole('button', { name: '清除旧存档并开始新对局' }));
+    expect(storage.values.size).toBe(0);
+    expect(screen.getByRole('heading', { name: '开始之前' })).toBeInTheDocument();
+  });
+
   it('derives an explicit waiting status for the lobby', () => {
     render(<App storage={new InspectableStorage()} />);
     fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
@@ -188,7 +234,7 @@ describe('App', () => {
       expect(screen.getByText('未能保存在此设备；本局数据仅保留在当前页面内存中。')).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: '删除本局数据' }));
-      expect(screen.getByRole('status')).toHaveTextContent('当前页面内存数据已清除。');
+      expect(screen.getByRole('status')).toHaveTextContent('当前没有设备保存副本；当前结算仍在内存。');
       expect(screen.getByRole('status')).not.toHaveTextContent('设备持久数据');
     } finally {
       if (descriptor) Object.defineProperty(window, 'localStorage', descriptor);

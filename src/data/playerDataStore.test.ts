@@ -1,7 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import { personas } from '../game/content';
 import type { GameSnapshotV1 } from '../game/gameMachine';
-import { createPlayerDataStore, exportSession, type StorageLike } from './playerDataStore';
+import {
+  CONSENT_POLICY_VERSION,
+  createPlayerDataStore,
+  exportSession,
+  type PlayerSessionCollectionV1,
+  type StorageLike,
+} from './playerDataStore';
 
 function createSession(): GameSnapshotV1 {
   return {
@@ -74,6 +80,31 @@ class TrackingStorage implements StorageLike {
 }
 
 describe('createPlayerDataStore', () => {
+  it('stores a random-id PlayerSessionV1 envelope with auditable consent metadata', () => {
+    const storage = new TrackingStorage();
+    const store = createPlayerDataStore(storage);
+    const session = createSession();
+
+    const saved = store.saveSession(session, true);
+    const collection = JSON.parse([...storage.values.values()][0]) as PlayerSessionCollectionV1;
+
+    expect(saved).toMatchObject({ ok: true, mode: 'persistent', sessionId: expect.any(String) });
+    expect(collection).toMatchObject({
+      schemaVersion: 1,
+      sessions: [{
+        schemaVersion: 1,
+        sessionId: saved.sessionId,
+        consent: {
+          policyVersion: CONSENT_POLICY_VERSION,
+          grantedAt: expect.any(Number),
+        },
+        snapshot: session,
+      }],
+    });
+    expect(collection.sessions[0].sessionId).toMatch(/^[0-9a-f-]{20,}$/i);
+    expect(collection.sessions[0].consent.withdrawnAt).toBeUndefined();
+  });
+
   it('does not touch persistent storage without consent and keeps the session recoverable in memory', () => {
     const storage = new TrackingStorage();
     const store = createPlayerDataStore(storage);
@@ -90,9 +121,13 @@ describe('createPlayerDataStore', () => {
     const store = createPlayerDataStore(storage);
     const session = createSession();
 
-    expect(store.saveSession(session, true)).toEqual({ ok: true, mode: 'persistent' });
+    expect(store.saveSession(session, true)).toMatchObject({
+      ok: true,
+      mode: 'persistent',
+      sessionId: expect.any(String),
+    });
     expect(JSON.parse([...storage.values.values()][0])).toMatchObject({ schemaVersion: 1 });
-    expect(store.loadSession()).toEqual({ ok: true, mode: 'persistent', session });
+    expect(store.loadSession()).toMatchObject({ ok: true, mode: 'persistent', session });
   });
 
   it('keeps every operation in memory when persistent storage is not available', () => {
@@ -100,8 +135,8 @@ describe('createPlayerDataStore', () => {
     const store = createPlayerDataStore(storage, { persistent: false });
     const session = createSession();
 
-    expect(store.saveSession(session, true)).toEqual({ ok: true, mode: 'memory' });
-    expect(store.loadSession()).toEqual({ ok: true, mode: 'memory', session });
+    expect(store.saveSession(session, true)).toMatchObject({ ok: true, mode: 'memory' });
+    expect(store.loadSession()).toMatchObject({ ok: true, mode: 'memory', session });
     expect(store.deleteSession()).toEqual({ ok: true, mode: 'memory' });
     expect(store.loadSession()).toEqual({ ok: true, mode: 'memory', session: undefined });
     expect(store.clearAll()).toEqual({ ok: true, mode: 'memory' });
@@ -116,7 +151,7 @@ describe('createPlayerDataStore', () => {
     createPlayerDataStore(storage).saveSession(session, true);
 
     expect(createPlayerDataStore(storage).loadSession())
-      .toEqual({ ok: true, mode: 'persistent', session });
+      .toMatchObject({ ok: true, mode: 'persistent', session });
   });
 
   it('falls back to memory when persistent writes or reads throw', () => {
@@ -153,8 +188,8 @@ describe('createPlayerDataStore', () => {
     storage.values.set(key, JSON.stringify({ schemaVersion: 1, state: { schemaVersion: 1 } }));
 
     expect(createPlayerDataStore(storage).loadSession()).toMatchObject({
-      ok: true,
-      mode: 'memory',
+      ok: false,
+      mode: 'persistent',
       session: undefined,
       error: expect.any(String),
     });
@@ -174,8 +209,8 @@ describe('createPlayerDataStore', () => {
       storage.values.set(key, JSON.stringify(malformed));
 
       expect(createPlayerDataStore(storage).loadSession()).toMatchObject({
-        ok: true,
-        mode: 'memory',
+        ok: false,
+        mode: 'persistent',
         session: undefined,
         error: expect.any(String),
       });
@@ -190,8 +225,8 @@ describe('createPlayerDataStore', () => {
     const store = createPlayerDataStore(storage);
 
     expect(store.loadSession()).toMatchObject({
-      ok: true,
-      mode: 'memory',
+      ok: false,
+      mode: 'persistent',
       session: undefined,
       error: expect.any(String),
     });
@@ -209,8 +244,8 @@ describe('createPlayerDataStore', () => {
     const store = createPlayerDataStore(storage);
 
     expect(store.loadSession()).toMatchObject({
-      ok: true,
-      mode: 'memory',
+      ok: false,
+      mode: 'persistent',
       session: undefined,
       error: expect.any(String),
     });
@@ -223,13 +258,71 @@ describe('createPlayerDataStore', () => {
     const session = createSession();
     store.saveSession(session, true);
 
-    expect(store.deleteSession()).toEqual({ ok: true, mode: 'persistent' });
+    expect(store.deleteSession()).toMatchObject({ ok: true, mode: 'persistent' });
     expect(store.loadSession()).toMatchObject({ ok: true, session: undefined });
 
     store.saveSession(session, true);
     storage.fail = 'removeItem';
     expect(store.clearAll()).toMatchObject({ ok: true, mode: 'memory' });
     expect(store.loadSession()).toMatchObject({ ok: true, mode: 'memory', session: undefined });
+  });
+
+  it('keeps multiple games, deletes one by id, and reserves clearAll for every game', () => {
+    const storage = new TrackingStorage();
+    const store = createPlayerDataStore(storage);
+    const first = createSession();
+    const second = createSession();
+    second.state.randomSeed = 99;
+    second.state.startedAt = 2_000;
+
+    const firstSaved = store.saveSession(first, true);
+    const secondSaved = store.saveSession(second, true);
+    expect(firstSaved.sessionId).not.toBe(secondSaved.sessionId);
+    expect(store.listSessions()).toHaveLength(2);
+
+    expect(store.deleteSession(firstSaved.sessionId!)).toMatchObject({ ok: true, mode: 'persistent' });
+    expect(store.listSessions().map((session) => session.sessionId)).toEqual([secondSaved.sessionId]);
+    expect(store.loadSession().session?.state.randomSeed).toBe(99);
+
+    expect(store.clearAll()).toMatchObject({ ok: true, mode: 'persistent' });
+    expect(store.listSessions()).toEqual([]);
+    expect(storage.values.size).toBe(0);
+  });
+
+  it('records consent withdrawal and refuses later persistent writes for that session', () => {
+    const storage = new TrackingStorage();
+    const store = createPlayerDataStore(storage);
+    const session = createSession();
+    const saved = store.saveSession(session, true);
+    const writesBeforeWithdrawal = storage.writes;
+
+    expect(store.withdrawConsent(saved.sessionId!)).toMatchObject({ ok: true, mode: 'persistent' });
+    expect(storage.writes).toBe(writesBeforeWithdrawal + 1);
+    expect(store.listSessions()[0].consent.withdrawnAt).toEqual(expect.any(Number));
+
+    const writesAfterWithdrawal = storage.writes;
+    expect(store.saveSession(session, true)).toMatchObject({ ok: true, mode: 'memory' });
+    expect(storage.writes).toBe(writesAfterWithdrawal);
+  });
+
+  it('distinguishes unsupported and malformed archives without throwing', () => {
+    const storage = new TrackingStorage();
+    const key = 'whos-real:player-session:v1';
+    storage.values.set(key, JSON.stringify({ schemaVersion: 99, sessions: [] }));
+    expect(createPlayerDataStore(storage).loadSession()).toMatchObject({
+      ok: false,
+      mode: 'persistent',
+      errorCode: 'unsupported-version',
+      session: undefined,
+    });
+
+    storage.values.set(key, '{not-json');
+    expect(createPlayerDataStore(storage).loadSession()).toMatchObject({
+      ok: false,
+      mode: 'persistent',
+      errorCode: 'invalid-data',
+      session: undefined,
+    });
   });
 });
 

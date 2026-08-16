@@ -145,14 +145,44 @@ describe('DataManager', () => {
     expect(screen.getByRole('region', { name: '本局数据详情' })).toHaveTextContent('schemaVersion');
     fireEvent.click(screen.getByRole('button', { name: '导出本局数据' }));
     expect(screen.getByRole('dialog', { name: '确认导出本局数据' })).toBeInTheDocument();
+    expect(screen.getByRole('dialog')).toHaveTextContent('用于后续 AI 训练');
+    expect(screen.getByRole('dialog')).toHaveTextContent('基础脱敏无法识别所有个人信息');
+    expect(screen.getByRole('dialog')).toHaveTextContent('请人工检查');
     expect(createObjectURL).not.toHaveBeenCalled();
     fireEvent.click(screen.getByRole('button', { name: '确认导出' }));
     expect(createObjectURL).toHaveBeenCalledOnce();
     expect(createObjectURL.mock.calls[0][0]).toBeInstanceOf(Blob);
 
     fireEvent.click(screen.getByRole('button', { name: '删除本局数据' }));
-    expect(screen.getByRole('status')).toHaveTextContent('本局数据已删除');
+    expect(screen.getByRole('status')).toHaveTextContent('已删除设备上的保存副本，当前结算仍在内存');
     expect(screen.queryByText('本局数据已保存在此设备。')).not.toBeInTheDocument();
+  });
+
+  it('separates consent withdrawal, one-game deletion, and clearing every saved game', () => {
+    const storage = new MemoryStorage();
+    const store = createPlayerDataStore(storage);
+    const first = toSnapshot(createSettledGame(true));
+    const secondGame = createSettledGame(true);
+    secondGame.startedAt += 1_000;
+    secondGame.randomSeed += 1;
+    const second = toSnapshot(secondGame);
+    const firstSaved = store.saveSession(first, true);
+    store.saveSession(second, true);
+
+    render(<DataManager snapshot={first} dataStore={store} consent persistenceResult={firstSaved} />);
+
+    fireEvent.click(screen.getByRole('button', { name: '撤回保存授权' }));
+    expect(screen.getByRole('status')).toHaveTextContent('已撤回本局保存授权');
+    expect(store.listSessions()).toHaveLength(2);
+    expect(store.listSessions().find((session) => session.sessionId === firstSaved.sessionId)?.consent.withdrawnAt)
+      .toEqual(expect.any(Number));
+
+    fireEvent.click(screen.getByRole('button', { name: '删除本局数据' }));
+    expect(store.listSessions()).toHaveLength(1);
+
+    fireEvent.click(screen.getByRole('button', { name: '清空全部保存对局' }));
+    expect(screen.getByRole('status')).toHaveTextContent('已清空设备上的全部保存对局，当前结算仍在内存');
+    expect(store.listSessions()).toEqual([]);
   });
 
   it('does not claim non-consented session data was saved', () => {
@@ -199,7 +229,7 @@ describe('DataManager', () => {
     );
     fireEvent.click(screen.getByRole('button', { name: '删除本局数据' }));
 
-    expect(screen.getByRole('status')).toHaveTextContent('无法从设备删除持久数据；当前页面内存已清除。');
+    expect(screen.getByRole('status')).toHaveTextContent('无法删除设备上的保存副本；当前结算仍在内存。');
     expect(screen.getByRole('status')).not.toHaveTextContent(/^本局数据已删除。$/);
   });
 });

@@ -6,6 +6,7 @@ import { DialogueStage } from './components/DialogueStage';
 import { LobbyScreen, type PlayerSetup } from './components/LobbyScreen';
 import { PhaseHeader } from './components/PhaseHeader';
 import { RevealStage } from './components/RevealStage';
+import { RecoveryScreen } from './components/RecoveryScreen';
 import { SeatLab } from './components/SeatLab';
 import { SettlementScreen } from './components/SettlementScreen';
 import {
@@ -52,6 +53,10 @@ function getSafeBrowserStorage(): BrowserStorageSelection {
 }
 
 export function App({ storage, personaEngine, audioEngine }: AppProps) {
+  const [recovery, setRecovery] = useState<
+    | { status: 'checking' | 'none' | 'error' }
+    | { status: 'available'; snapshot: ReturnType<typeof toSnapshot>; sessionId?: string }
+  >({ status: 'checking' });
   const [consent, setConsent] = useState<boolean>();
   const [game, setGame] = useState<GameMachineState>();
   const [aiStatus, setAiStatus] = useState('AI 已就绪');
@@ -66,6 +71,17 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
   }, [storage]);
   const engine = useMemo(() => personaEngine ?? new PersonaEngine(), [personaEngine]);
   const audio = useMemo(() => audioEngine ?? createAudioEngine(), [audioEngine]);
+
+  useEffect(() => {
+    const loaded = dataStore.loadSession();
+    if (!loaded.ok) {
+      setRecovery({ status: 'error' });
+    } else if (loaded.session) {
+      setRecovery({ status: 'available', snapshot: loaded.session, sessionId: loaded.sessionId });
+    } else {
+      setRecovery({ status: 'none' });
+    }
+  }, [dataStore]);
 
   useEffect(() => () => {
     void audio.dispose();
@@ -127,6 +143,24 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
       consent: consent ?? false,
       seed: Date.now(),
     }));
+  }
+
+  function continueRecoveredGame() {
+    if (recovery.status !== 'available') return;
+    const snapshot = recovery.snapshot;
+    const shell = createGame({ ...snapshot.state.config, startedAt: snapshot.state.startedAt });
+    const restored = gameReducer(shell, { type: 'RESTORE', snapshot });
+    setConsent(restored.config.consent);
+    setGame(restored);
+    setRecovery({ status: 'none' });
+  }
+
+  function startOver() {
+    if (recovery.status === 'available') dataStore.deleteSession(recovery.sessionId);
+    else dataStore.clearAll();
+    setGame(undefined);
+    setConsent(undefined);
+    setRecovery({ status: 'none' });
   }
 
   async function announceAiActivity(state: GameMachineState) {
@@ -192,8 +226,13 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
           {audioMuted ? '开启声音' : '静音'}
         </button>
       </header>
-      {consent === undefined ? <ConsentScreen onContinue={setConsent} /> : null}
-      {consent !== undefined && !game ? <LobbyScreen onJoin={joinGame} /> : null}
+      {recovery.status === 'checking' ? <p role="status">正在检查本地保存数据…</p> : null}
+      {recovery.status === 'available' ? (
+        <RecoveryScreen mode="available" onContinue={continueRecoveredGame} onStartOver={startOver} />
+      ) : null}
+      {recovery.status === 'error' ? <RecoveryScreen mode="error" onStartOver={startOver} /> : null}
+      {recovery.status === 'none' && consent === undefined ? <ConsentScreen onContinue={setConsent} /> : null}
+      {recovery.status === 'none' && consent !== undefined && !game ? <LobbyScreen onJoin={joinGame} /> : null}
       {game ? (
         <div className="game-stage">
           <PhaseHeader game={game} />
