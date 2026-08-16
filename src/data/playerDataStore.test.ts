@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { personas } from '../game/content';
 import type { GameSnapshotV1 } from '../game/gameMachine';
 import { createPlayerDataStore, exportSession, type StorageLike } from './playerDataStore';
 
@@ -10,11 +11,11 @@ function createSession(): GameSnapshotV1 {
       phase: 'question2',
       seats: [
         { id: 'seat-1', name: '联系 13812345678', isHuman: true, isReady: true },
-        { id: 'seat-2', name: 'AI 1', isHuman: false, isReady: true },
-        { id: 'seat-3', name: 'AI 2', isHuman: false, isReady: true },
-        { id: 'seat-4', name: 'AI 3', isHuman: false, isReady: true },
-        { id: 'seat-5', name: 'AI 4', isHuman: false, isReady: true },
-        { id: 'seat-6', name: 'AI 5', isHuman: false, isReady: true },
+        { id: 'seat-2', name: personas[0].name, persona: structuredClone(personas[0]), isHuman: false, isReady: true },
+        { id: 'seat-3', name: personas[1].name, persona: structuredClone(personas[1]), isHuman: false, isReady: true },
+        { id: 'seat-4', name: personas[2].name, persona: structuredClone(personas[2]), isHuman: false, isReady: true },
+        { id: 'seat-5', name: personas[3].name, persona: structuredClone(personas[3]), isHuman: false, isReady: true },
+        { id: 'seat-6', name: personas[4].name, persona: structuredClone(personas[4]), isHuman: false, isReady: true },
       ],
       messages: [{
         id: 'human-1',
@@ -164,6 +165,41 @@ describe('createPlayerDataStore', () => {
         error: expect.any(String),
       });
     }
+  });
+
+  it('rejects a persisted snapshot when an AI seat has no persona without later throwing', () => {
+    const storage = new TrackingStorage();
+    const invalid = createSession();
+    delete invalid.state.seats[1].persona;
+    createPlayerDataStore(storage).saveSession(invalid, true);
+    const store = createPlayerDataStore(storage);
+
+    expect(store.loadSession()).toMatchObject({
+      ok: true,
+      mode: 'memory',
+      session: undefined,
+      error: expect.any(String),
+    });
+    expect(() => store.loadSession()).not.toThrow();
+  });
+
+  it('rejects a persisted snapshot with an unknown AI persona ID without later throwing', () => {
+    const storage = new TrackingStorage();
+    const invalid = createSession();
+    invalid.state.seats[1].persona = {
+      ...invalid.state.seats[1].persona!,
+      id: 'ai_unknown',
+    };
+    createPlayerDataStore(storage).saveSession(invalid, true);
+    const store = createPlayerDataStore(storage);
+
+    expect(store.loadSession()).toMatchObject({
+      ok: true,
+      mode: 'memory',
+      session: undefined,
+      error: expect.any(String),
+    });
+    expect(() => store.loadSession()).not.toThrow();
   });
 
   it('deletes one session and clears all app data in persistent and memory modes', () => {

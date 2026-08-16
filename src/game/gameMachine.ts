@@ -2,7 +2,7 @@ import { personaResponses, personas, probes, quickReplies, tasks } from './conte
 import type { PersonaOutput } from './personaEngine';
 import { createSeededRandom, saltSeed } from './random';
 import { calculateScore, rankBestDisguisedAi, scoreSuspicion, type ScoreBreakdown } from './scoring';
-import { PHASES, type GameState, type Message, type Phase, type Seat } from './types';
+import { PHASES, type GameState, type Message, type Persona, type Phase, type Seat } from './types';
 
 export interface GameConfig {
   nickname: string;
@@ -82,6 +82,12 @@ const RESPONSE_POOL_BY_PHASE = {
   task: 'task',
   vote: 'vote',
 } as const;
+
+const RECOVERABLE_PERSONA_IDS = new Set(
+  personas
+    .map((persona) => persona.id)
+    .filter((personaId) => Object.hasOwn(personaResponses, personaId)),
+);
 
 function assertPhase(state: GameMachineState, phase: Phase, action: string): void {
   if (state.phase !== phase) {
@@ -569,7 +575,7 @@ function isOptionalString(record: UnknownRecord, key: string): boolean {
   return record[key] === undefined || typeof record[key] === 'string';
 }
 
-function isPersona(value: unknown): boolean {
+function isPersona(value: unknown): value is Persona {
   return isRecord(value)
     && typeof value.id === 'string'
     && typeof value.name === 'string'
@@ -578,12 +584,13 @@ function isPersona(value: unknown): boolean {
 }
 
 function isSeat(value: unknown): value is Seat {
-  return isRecord(value)
-    && typeof value.id === 'string'
-    && typeof value.name === 'string'
-    && typeof value.isHuman === 'boolean'
-    && typeof value.isReady === 'boolean'
-    && (value.persona === undefined || isPersona(value.persona));
+  if (!isRecord(value)
+    || typeof value.id !== 'string'
+    || typeof value.name !== 'string'
+    || typeof value.isHuman !== 'boolean'
+    || typeof value.isReady !== 'boolean') return false;
+  if (value.isHuman) return value.persona === undefined || isPersona(value.persona);
+  return isPersona(value.persona) && RECOVERABLE_PERSONA_IDS.has(value.persona.id);
 }
 
 function isMessage(value: unknown): value is Message {
