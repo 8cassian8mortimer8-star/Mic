@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { createAudioEngine, type AudioEvent } from './audio/audioEngine';
 import { ActionPanel } from './components/ActionPanel';
 import { ConsentScreen } from './components/ConsentScreen';
@@ -28,6 +28,11 @@ import {
   type PersonaDelay,
   type PersonaGenerator,
 } from './game/personaOrchestrator';
+
+// 3D 酒馆视图按需懒加载（仅切到 3D 时才载入 three.js，保住 2D 与离线默认路径）
+const TavernView = lazy(() =>
+  import('./scene3d/TavernView').then((module) => ({ default: module.TavernView })),
+);
 
 interface AppProps {
   storage?: StorageLike;
@@ -78,6 +83,7 @@ export function App({ storage, personaEngine, personaDelay, audioEngine }: AppPr
   >({ status: 'checking' });
   const [consent, setConsent] = useState<boolean>();
   const [game, setGame] = useState<GameMachineState>();
+  const [viewMode, setViewMode] = useState<'2d' | '3d'>('2d');
   const [aiStatus, setAiStatus] = useState('AI 已就绪');
   const [audioMuted, setAudioMuted] = useState(false);
   const [persistenceResult, setPersistenceResult] = useState<StoreResult>();
@@ -289,6 +295,16 @@ export function App({ storage, personaEngine, personaDelay, audioEngine }: AppPr
         <button className="mute-control" type="button" aria-pressed={audioMuted} onClick={toggleAudio}>
           {audioMuted ? '开启声音' : '静音'}
         </button>
+        {game ? (
+          <button
+            className="view-toggle"
+            type="button"
+            aria-pressed={viewMode === '3d'}
+            onClick={() => setViewMode((mode) => (mode === '3d' ? '2d' : '3d'))}
+          >
+            {viewMode === '3d' ? '2D 视图' : '3D 酒馆'}
+          </button>
+        ) : null}
       </header>
       {recovery.status === 'checking' ? <p role="status">正在检查本地保存数据…</p> : null}
       {recovery.status === 'available' ? (
@@ -316,11 +332,17 @@ export function App({ storage, personaEngine, personaDelay, audioEngine }: AppPr
             />
           ) : (
             <>
-              <SeatLab
-                seats={game.seats}
-                selectedSeatId={game.selectedTargetSeatId}
-                humanAvatarId={game.config.avatarId}
-              />
+              {viewMode === '3d' ? (
+                <Suspense fallback={<p role="status">正在加载 3D 酒馆…</p>}>
+                  <TavernView game={game} />
+                </Suspense>
+              ) : (
+                <SeatLab
+                  seats={game.seats}
+                  selectedSeatId={game.selectedTargetSeatId}
+                  humanAvatarId={game.config.avatarId}
+                />
+              )}
               <DialogueStage messages={game.messages} seats={game.seats} aiStatus={aiStatus} />
               <ActionPanel
                 game={game}
