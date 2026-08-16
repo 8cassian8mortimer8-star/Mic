@@ -7,9 +7,10 @@ import { VoteControls } from './VoteControls';
 interface ActionPanelProps {
   game: GameMachineState;
   onAction(action: GameMachineAction): void;
+  onDraftChange(text: string): void;
 }
 
-export function ActionPanel({ game, onAction }: ActionPanelProps) {
+export function ActionPanel({ game, onAction, onDraftChange }: ActionPanelProps) {
   let controls = null;
 
   if (game.phase === 'lobby') {
@@ -29,6 +30,7 @@ export function ActionPanel({ game, onAction }: ActionPanelProps) {
         submitted={game.submissions.intro !== undefined}
         nextLabel="进入探测"
         onSubmit={(text) => onAction({ type: 'SUBMIT_INTRO', text })}
+        onDraftChange={onDraftChange}
         onTimeout={() => onAction({ type: 'TIMEOUT' })}
         onNext={() => onAction({ type: 'ADVANCE' })}
       />
@@ -50,6 +52,7 @@ export function ActionPanel({ game, onAction }: ActionPanelProps) {
           submitted={game.submissions.question !== undefined}
           nextLabel="进入共创"
           onSubmit={(text) => onAction({ type: 'SUBMIT_PLAYER_RESPONSE', text })}
+          onDraftChange={onDraftChange}
           onTimeout={() => onAction({ type: 'TIMEOUT' })}
           onNext={() => onAction({ type: 'ADVANCE' })}
         />
@@ -69,6 +72,7 @@ export function ActionPanel({ game, onAction }: ActionPanelProps) {
           submitted={game.submissions.task !== undefined}
           nextLabel="进入投票"
           onSubmit={(text) => onAction({ type: 'SUBMIT_TASK', text })}
+          onDraftChange={onDraftChange}
           onTimeout={() => onAction({ type: 'TIMEOUT' })}
           onNext={() => onAction({ type: 'ADVANCE' })}
         />

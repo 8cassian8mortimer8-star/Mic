@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { ActionPanel } from './components/ActionPanel';
 import { ConsentScreen } from './components/ConsentScreen';
 import { DialogueStage } from './components/DialogueStage';
@@ -11,6 +11,7 @@ import {
 } from './data/playerDataStore';
 import {
   createGame,
+  canAdvance,
   gameReducer,
   toSnapshot,
   type GameMachineAction,
@@ -23,12 +24,30 @@ interface AppProps {
   personaEngine?: PersonaEngine;
 }
 
+function createMemoryStorage(): StorageLike {
+  const values = new Map<string, string>();
+  return {
+    getItem: (key) => values.get(key) ?? null,
+    setItem: (key, value) => values.set(key, value),
+    removeItem: (key) => values.delete(key),
+  };
+}
+
+function getSafeBrowserStorage(): StorageLike {
+  try {
+    return window.localStorage;
+  } catch {
+    return createMemoryStorage();
+  }
+}
+
 export function App({ storage, personaEngine }: AppProps) {
   const [consent, setConsent] = useState<boolean>();
   const [game, setGame] = useState<GameMachineState>();
   const [aiStatus, setAiStatus] = useState('AI 已就绪');
+  const drafts = useRef<Record<string, string>>({});
   const dataStore = useMemo(
-    () => createPlayerDataStore(storage ?? window.localStorage),
+    () => createPlayerDataStore(storage ?? getSafeBrowserStorage()),
     [storage],
   );
   const engine = useMemo(() => personaEngine ?? new PersonaEngine(), [personaEngine]);
@@ -36,6 +55,26 @@ export function App({ storage, personaEngine }: AppProps) {
   useEffect(() => {
     if (game) dataStore.saveSession(toSnapshot(game), game.config.consent);
   }, [dataStore, game]);
+
+  useEffect(() => {
+    const deadline = game?.timing.phaseEndsAt;
+    if (!game || deadline === undefined || canAdvance(game)) return;
+
+    const timer = window.setTimeout(() => {
+      const draft = drafts.current[game.phase]?.trim();
+      if (draft && game.phase === 'intro') {
+        dispatch({ type: 'SUBMIT_INTRO', text: draft });
+      } else if (draft && game.phase === 'question2') {
+        dispatch({ type: 'SUBMIT_PLAYER_RESPONSE', text: draft });
+      } else if (draft && game.phase === 'task') {
+        dispatch({ type: 'SUBMIT_TASK', text: draft });
+      } else {
+        dispatch({ type: 'TIMEOUT' });
+      }
+    }, Math.max(0, deadline - Date.now()));
+
+    return () => window.clearTimeout(timer);
+  }, [game]);
 
   function joinGame(setup: PlayerSetup) {
     setGame(createGame({
@@ -50,14 +89,18 @@ export function App({ storage, personaEngine }: AppProps) {
     if (!aiSeat?.persona) return;
 
     setAiStatus('AI 正在组织回应…');
-    await engine.generate({
-      personaId: aiSeat.persona.id,
-      phase: state.phase,
-      seed: state.randomSeed,
-      context: state.messages,
-      candidateSeatIds: state.seats.map((seat) => seat.id),
-    });
-    setAiStatus('AI 回应已加入对话');
+    try {
+      await engine.generate({
+        personaId: aiSeat.persona.id,
+        phase: state.phase,
+        seed: state.randomSeed,
+        context: state.messages,
+        candidateSeatIds: state.seats.map((seat) => seat.id),
+      });
+      setAiStatus('AI 回应已加入对话');
+    } catch {
+      setAiStatus('AI 回应暂不可用，游戏仍可继续');
+    }
   }
 
   function dispatch(action: GameMachineAction) {
@@ -79,7 +122,11 @@ export function App({ storage, personaEngine }: AppProps) {
           <PhaseHeader phase={game.phase} />
           <SeatLab seats={game.seats} selectedSeatId={game.selectedTargetSeatId} />
           <DialogueStage messages={game.messages} seats={game.seats} aiStatus={aiStatus} />
-          <ActionPanel game={game} onAction={dispatch} />
+          <ActionPanel
+            game={game}
+            onAction={dispatch}
+            onDraftChange={(text) => { drafts.current[game.phase] = text; }}
+          />
         </>
       ) : null}
     </main>

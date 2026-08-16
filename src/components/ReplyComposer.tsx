@@ -9,6 +9,7 @@ interface ReplyComposerProps {
   submitted: boolean;
   nextLabel: string;
   onSubmit(text: string): void;
+  onDraftChange(text: string): void;
   onTimeout(): void;
   onNext(): void;
 }
@@ -22,6 +23,7 @@ export function ReplyComposer({
   submitted,
   nextLabel,
   onSubmit,
+  onDraftChange,
   onTimeout,
   onNext,
 }: ReplyComposerProps) {
@@ -30,6 +32,17 @@ export function ReplyComposer({
   function handleSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     if (text.trim()) onSubmit(text.trim());
+  }
+
+  function updateText(nextText: string) {
+    setText(nextText);
+    onDraftChange(nextText);
+  }
+
+  function handleTimeout() {
+    const draft = text.trim();
+    if (draft) onSubmit(draft);
+    else onTimeout();
   }
 
   if (submitted) {
@@ -49,7 +62,7 @@ export function ReplyComposer({
         value={text}
         maxLength={80}
         aria-describedby={`${id}-counter ${id}-timeout`}
-        onChange={(event) => setText(event.currentTarget.value)}
+        onChange={(event) => updateText(event.currentTarget.value)}
       />
       <p id={`${id}-counter`}>{text.length} / 80 字</p>
       <fieldset>
@@ -59,7 +72,7 @@ export function ReplyComposer({
             key={reply}
             type="button"
             aria-label={`快捷回复：${reply}`}
-            onClick={() => setText(reply)}
+            onClick={() => updateText(reply)}
           >
             {reply}
           </button>
@@ -67,7 +80,7 @@ export function ReplyComposer({
       </fieldset>
       <p id={`${id}-timeout`}>{timeoutText}</p>
       <button type="submit" disabled={!text.trim()}>{submitLabel}</button>
-      <button type="button" onClick={onTimeout}>使用超时默认</button>
+      <button type="button" onClick={handleTimeout}>使用超时默认</button>
     </form>
   );
 }

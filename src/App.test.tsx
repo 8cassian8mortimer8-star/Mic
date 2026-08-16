@@ -1,12 +1,17 @@
 // @vitest-environment jsdom
 
 import '@testing-library/jest-dom/vitest';
-import { cleanup, fireEvent, render, screen } from '@testing-library/react';
-import { afterEach, describe, expect, it } from 'vitest';
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
+import type { ReactElement } from 'react';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { App } from './App';
 import type { StorageLike } from './data/playerDataStore';
+import { PersonaEngine, type PersonaOutput } from './game/personaEngine';
 
-afterEach(cleanup);
+afterEach(() => {
+  cleanup();
+  vi.useRealTimers();
+});
 
 class InspectableStorage implements StorageLike {
   readonly values = new Map<string, string>();
@@ -26,7 +31,81 @@ class InspectableStorage implements StorageLike {
   }
 }
 
+class RejectingPersonaEngine extends PersonaEngine {
+  override generate(): Promise<PersonaOutput> {
+    return Promise.reject(new Error('persona service unavailable'));
+  }
+}
+
+function enterIntro(app: ReactElement) {
+  render(app);
+  fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
+  fireEvent.change(screen.getByRole('textbox', { name: '玩家昵称' }), {
+    target: { value: '小明' },
+  });
+  fireEvent.click(screen.getByRole('button', { name: '加入对局' }));
+  fireEvent.click(screen.getByRole('button', { name: '开始游戏' }));
+}
+
 describe('App', () => {
+  it('falls back to memory when the browser localStorage getter throws', () => {
+    const descriptor = Object.getOwnPropertyDescriptor(window, 'localStorage');
+    Object.defineProperty(window, 'localStorage', {
+      configurable: true,
+      get() {
+        throw new DOMException('blocked', 'SecurityError');
+      },
+    });
+
+    try {
+      render(<App />);
+      fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
+      expect(screen.getByRole('heading', { name: '游戏大厅' })).toBeInTheDocument();
+    } finally {
+      if (descriptor) Object.defineProperty(window, 'localStorage', descriptor);
+    }
+  });
+
+  it('recovers from a rejected persona response without blocking the game', async () => {
+    enterIntro(<App storage={new InspectableStorage()} personaEngine={new RejectingPersonaEngine()} />);
+    fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
+
+    expect(await screen.findByText('AI 回应暂不可用，游戏仍可继续')).toBeInTheDocument();
+    fireEvent.click(screen.getByRole('button', { name: '进入探测' }));
+    expect(screen.getByRole('heading', { name: '定向探测' })).toBeInTheDocument();
+  });
+
+  it('dispatches phase deadlines and preserves current question and task replies', async () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+    enterIntro(<App storage={new InspectableStorage()} />);
+
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(screen.getByRole('status')).toHaveTextContent('回答已提交');
+    expect(screen.getByRole('log')).not.toHaveTextContent('对话尚未开始');
+    fireEvent.click(screen.getByRole('button', { name: '进入探测' }));
+
+    fireEvent.click(screen.getByRole('button', { name: '抽取问题' }));
+    fireEvent.click(screen.getAllByRole('radio', { name: /^问题：/ })[0]);
+    fireEvent.click(screen.getAllByRole('radio', { name: /^目标：/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '发送探测' }));
+    fireEvent.click(screen.getByRole('radio', { name: '印象：自然' }));
+    fireEvent.click(screen.getByRole('button', { name: '进入追问' }));
+
+    fireEvent.change(screen.getByRole('textbox', { name: '你的回答' }), {
+      target: { value: '保留这段草稿' },
+    });
+    await act(async () => vi.advanceTimersByTime(30_000));
+    expect(screen.getByRole('log')).toHaveTextContent('保留这段草稿');
+    fireEvent.click(screen.getByRole('button', { name: '进入共创' }));
+
+    const taskReply = screen.getAllByRole('button', { name: /^快捷回复：/ })[2].textContent!;
+    fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[2]);
+    await act(async () => vi.advanceTimersByTime(45_000));
+    expect(screen.getByRole('log')).toHaveTextContent(taskReply);
+  });
+
   it('announces when AI dialogue is added after the intro', async () => {
     render(<App storage={new InspectableStorage()} />);
 
