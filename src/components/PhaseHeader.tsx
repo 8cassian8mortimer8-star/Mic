@@ -17,7 +17,7 @@ interface PhaseHeaderProps {
 
 export function PhaseHeader({ phase }: PhaseHeaderProps) {
   return (
-    <header>
+    <header className="phase-header">
       <p>当前阶段</p>
       <h2>{PHASE_LABELS[phase]}</h2>
     </header>

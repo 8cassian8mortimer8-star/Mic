@@ -86,7 +86,7 @@ export function ActionPanel({ game, onAction, onDraftChange }: ActionPanelProps)
   }
 
   return (
-    <section aria-labelledby="action-title">
+    <section className="action-panel panel" aria-labelledby="action-title">
       <h3 id="action-title">你的行动</h3>
       {controls}
     </section>

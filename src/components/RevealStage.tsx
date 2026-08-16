@@ -43,11 +43,11 @@ export function RevealStage({
   }
 
   return (
-    <section aria-labelledby="reveal-title">
+    <section className="reveal-stage panel" aria-labelledby="reveal-title">
       <h2 id="reveal-title">身份揭晓</h2>
-      <ol aria-live="polite">
+      <ol className="reveal-list" aria-live="polite">
         {seats.slice(0, visibleCount).map((seat, index) => (
-          <li key={seat.id}>
+          <li className="reveal-card" key={seat.id}>
             <img
               src={seat.isHuman
                 ? `/assets/avatars/human-candidate-${humanAvatarId.replace('human_', '')}.webp`

@@ -24,9 +24,9 @@ interface SeatLabProps {
 
 export function SeatLab({ seats, selectedSeatId, humanAvatarId = 'human_1' }: SeatLabProps) {
   return (
-    <section aria-labelledby="seats-title">
+    <section className="seat-lab panel" aria-labelledby="seats-title">
       <h3 id="seats-title">六席实验室</h3>
-      <ol>
+      <ol className="seat-list">
         {seats.map((seat, index) => (
           <li
             key={seat.id}

@@ -23,7 +23,7 @@ export function SettlementScreen({ game, dataStore, persistenceResult, onRestart
   });
 
   return (
-    <section aria-labelledby="settlement-title">
+    <section className="settlement-screen panel" aria-labelledby="settlement-title">
       <h2 id="settlement-title">本局结算</h2>
       <p>
         <meter min={0} max={100} value={score} aria-label="本局得分" aria-valuenow={score} />

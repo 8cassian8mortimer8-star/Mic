@@ -182,16 +182,21 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
   }
 
   return (
-    <main aria-labelledby="app-title">
-      <img src="/assets/avatars/main-ip-huobao.webp" alt="活宝乐子人主形象" width="128" height="128" />
-      <h1 id="app-title">谁是真人</h1>
-      <button type="button" aria-pressed={audioMuted} onClick={toggleAudio}>
-        {audioMuted ? '开启声音' : '静音'}
-      </button>
+    <main className="app-shell" aria-labelledby="app-title">
+      <header className="app-masthead">
+        <img src="/assets/avatars/main-ip-huobao.webp" alt="活宝乐子人主形象" width="128" height="128" />
+        <div>
+          <p className="eyebrow">SOCIAL TURING LAB / 06 SEATS</p>
+          <h1 id="app-title">谁是真人</h1>
+        </div>
+        <button className="mute-control" type="button" aria-pressed={audioMuted} onClick={toggleAudio}>
+          {audioMuted ? '开启声音' : '静音'}
+        </button>
+      </header>
       {consent === undefined ? <ConsentScreen onContinue={setConsent} /> : null}
       {consent !== undefined && !game ? <LobbyScreen onJoin={joinGame} /> : null}
       {game ? (
-        <>
+        <div className="game-stage">
           <PhaseHeader phase={game.phase} />
           {game.phase === 'reveal' ? (
             <RevealStage
@@ -222,7 +227,7 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
               />
             </>
           )}
-        </>
+        </div>
       ) : null}
     </main>
   );

@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { exportSession, type PlayerDataStore, type StoreResult } from '../data/playerDataStore';
 import type { GameSnapshotV1 } from '../game/gameMachine';
 
@@ -14,7 +14,36 @@ export function DataManager({ snapshot, dataStore, consent, persistenceResult }:
   const [confirmingExport, setConfirmingExport] = useState(false);
   const [status, setStatus] = useState('');
   const [deleted, setDeleted] = useState(false);
+  const exportTriggerRef = useRef<HTMLButtonElement>(null);
+  const confirmExportRef = useRef<HTMLButtonElement>(null);
+  const cancelExportRef = useRef<HTMLButtonElement>(null);
   const exported = exportSession(snapshot);
+
+  useEffect(() => {
+    if (confirmingExport) confirmExportRef.current?.focus();
+  }, [confirmingExport]);
+
+  function closeExportDialog() {
+    setConfirmingExport(false);
+    exportTriggerRef.current?.focus();
+  }
+
+  function handleDialogKeyDown(event: ReactKeyboardEvent<HTMLDivElement>) {
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      closeExportDialog();
+      return;
+    }
+    if (event.key !== 'Tab') return;
+
+    if (event.shiftKey && document.activeElement === confirmExportRef.current) {
+      event.preventDefault();
+      cancelExportRef.current?.focus();
+    } else if (!event.shiftKey && document.activeElement === cancelExportRef.current) {
+      event.preventDefault();
+      confirmExportRef.current?.focus();
+    }
+  }
 
   function deleteData() {
     const result = dataStore.deleteSession();
@@ -42,7 +71,7 @@ export function DataManager({ snapshot, dataStore, consent, persistenceResult }:
     } catch {
       setStatus('导出失败，请稍后重试。');
     } finally {
-      setConfirmingExport(false);
+      closeExportDialog();
     }
   }
 
@@ -58,16 +87,23 @@ export function DataManager({ snapshot, dataStore, consent, persistenceResult }:
         {inspecting ? '收起本局数据' : '查看本局数据'}
       </button>
       <button type="button" onClick={deleteData}>删除本局数据</button>
-      <button type="button" onClick={() => setConfirmingExport(true)}>导出本局数据</button>
+      <button ref={exportTriggerRef} type="button" onClick={() => setConfirmingExport(true)}>导出本局数据</button>
       {inspecting ? (
         <pre role="region" aria-label="本局数据详情">{exported}</pre>
       ) : null}
       {confirmingExport ? (
-        <div role="dialog" aria-modal="true" aria-labelledby="export-confirm-title">
+        <div
+          className="modal-panel"
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="export-confirm-title"
+          aria-describedby="export-confirm-description"
+          onKeyDown={handleDialogKeyDown}
+        >
           <h4 id="export-confirm-title">确认导出本局数据</h4>
-          <p>导出文件会下载到你的设备，可能包含经过脱敏的本局回答。确定继续吗？</p>
-          <button type="button" onClick={confirmExport}>确认导出</button>
-          <button type="button" onClick={() => setConfirmingExport(false)}>取消</button>
+          <p id="export-confirm-description">导出文件会下载到你的设备，可能包含经过脱敏的本局回答。确定继续吗？</p>
+          <button ref={confirmExportRef} type="button" onClick={confirmExport}>确认导出</button>
+          <button ref={cancelExportRef} type="button" onClick={closeExportDialog}>取消</button>
         </div>
       ) : null}
       {status ? <p role="status">{status}</p> : null}

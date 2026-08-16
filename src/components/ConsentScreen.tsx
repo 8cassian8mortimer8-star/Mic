@@ -13,7 +13,7 @@ export function ConsentScreen({ onContinue }: ConsentScreenProps) {
   }
 
   return (
-    <section aria-labelledby="consent-title">
+    <section className="entry-panel" aria-labelledby="consent-title">
       <h2 id="consent-title">开始之前</h2>
       <p>你可以不授权本地保存，仍然完整试玩本局。拒绝后，本局数据只保留在当前页面内存中。</p>
       <form onSubmit={handleSubmit}>
@@ -21,6 +21,7 @@ export function ConsentScreen({ onContinue }: ConsentScreenProps) {
           <input
             type="checkbox"
             checked={consent}
+            aria-describedby="storage-help"
             onChange={(event) => setConsent(event.currentTarget.checked)}
           />
           允许在此设备保存游戏进度

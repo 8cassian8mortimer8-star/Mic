@@ -28,7 +28,7 @@ export function LobbyScreen({ onJoin }: LobbyScreenProps) {
   }
 
   return (
-    <section aria-labelledby="lobby-title">
+    <section className="entry-panel" aria-labelledby="lobby-title">
       <h2 id="lobby-title">游戏大厅</h2>
       <p>六个座位中只有一位真人。用自然回答藏好自己，也找出最像真人的 AI。</p>
       <form onSubmit={handleSubmit}>
