@@ -1,0 +1,87 @@
+import type { GameMachineAction, GameMachineState } from '../game/gameMachine';
+import { quickReplies, tasks } from '../game/content';
+import { ProbeControls } from './ProbeControls';
+import { ReplyComposer } from './ReplyComposer';
+import { VoteControls } from './VoteControls';
+
+interface ActionPanelProps {
+  game: GameMachineState;
+  onAction(action: GameMachineAction): void;
+}
+
+export function ActionPanel({ game, onAction }: ActionPanelProps) {
+  let controls = null;
+
+  if (game.phase === 'lobby') {
+    controls = (
+      <button type="button" onClick={() => onAction({ type: 'ADVANCE' })}>
+        开始游戏
+      </button>
+    );
+  } else if (game.phase === 'intro') {
+    controls = (
+      <ReplyComposer
+        id="intro-reply"
+        label="你的自我介绍"
+        quickReplies={quickReplies.intro}
+        submitLabel="提交介绍"
+        timeoutText="30 秒后会自动选择一条快捷介绍，保证对局可以继续。"
+        submitted={game.submissions.intro !== undefined}
+        nextLabel="进入探测"
+        onSubmit={(text) => onAction({ type: 'SUBMIT_INTRO', text })}
+        onTimeout={() => onAction({ type: 'TIMEOUT' })}
+        onNext={() => onAction({ type: 'ADVANCE' })}
+      />
+    );
+  } else if (game.phase === 'question1') {
+    controls = <ProbeControls game={game} onAction={onAction} />;
+  } else if (game.phase === 'question2') {
+    const questioner = game.seats.find((seat) => seat.id === game.questionerSeatId);
+    const question = [...game.messages].reverse().find((message) => message.seatId === game.questionerSeatId);
+    controls = (
+      <div>
+        <p>{questioner?.name ?? '一位玩家'}问：{question?.text}</p>
+        <ReplyComposer
+          id="question-reply"
+          label="你的回答"
+          quickReplies={quickReplies.question}
+          submitLabel="提交回答"
+          timeoutText="30 秒后会采用一条中性的快捷回复。"
+          submitted={game.submissions.question !== undefined}
+          nextLabel="进入共创"
+          onSubmit={(text) => onAction({ type: 'SUBMIT_PLAYER_RESPONSE', text })}
+          onTimeout={() => onAction({ type: 'TIMEOUT' })}
+          onNext={() => onAction({ type: 'ADVANCE' })}
+        />
+      </div>
+    );
+  } else if (game.phase === 'task') {
+    const task = tasks.find((candidate) => candidate.id === game.selectedTaskId);
+    controls = (
+      <div>
+        <p>本轮任务：{task?.prompt ?? '用一句自然的话回应大家。'}</p>
+        <ReplyComposer
+          id="task-reply"
+          label="你的任务回答"
+          quickReplies={quickReplies.task}
+          submitLabel="提交任务"
+          timeoutText="45 秒后会采用一条快捷任务答案。"
+          submitted={game.submissions.task !== undefined}
+          nextLabel="进入投票"
+          onSubmit={(text) => onAction({ type: 'SUBMIT_TASK', text })}
+          onTimeout={() => onAction({ type: 'TIMEOUT' })}
+          onNext={() => onAction({ type: 'ADVANCE' })}
+        />
+      </div>
+    );
+  } else if (game.phase === 'vote') {
+    controls = <VoteControls game={game} onAction={onAction} />;
+  }
+
+  return (
+    <section aria-labelledby="action-title">
+      <h3 id="action-title">你的行动</h3>
+      {controls}
+    </section>
+  );
+}
