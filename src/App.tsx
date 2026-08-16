@@ -110,6 +110,7 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
   const voteComplete = game?.phase === 'vote'
     ? game.votes[game.humanSeatId] !== undefined
     : false;
+  const phaseComplete = game ? canAdvance(game) : false;
 
   useEffect(() => {
     if (voteDeadline === undefined || voteComplete) return;
@@ -197,7 +198,12 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
       {consent !== undefined && !game ? <LobbyScreen onJoin={joinGame} /> : null}
       {game ? (
         <div className="game-stage">
-          <PhaseHeader phase={game.phase} timing={game.timing} />
+          <PhaseHeader
+            phase={game.phase}
+            timing={game.timing}
+            active={!phaseComplete}
+            phaseComplete={phaseComplete}
+          />
           {game.phase === 'reveal' ? (
             <RevealStage
               seats={game.seats}

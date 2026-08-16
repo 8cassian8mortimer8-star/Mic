@@ -15,6 +15,8 @@ const PHASE_LABELS: Record<Phase, string> = {
 interface PhaseHeaderProps {
   phase: Phase;
   timing: GameTiming;
+  active: boolean;
+  phaseComplete: boolean;
 }
 
 function formatRemainingTime(seconds: number): string {
@@ -23,15 +25,30 @@ function formatRemainingTime(seconds: number): string {
   return `${String(minutes).padStart(2, '0')}:${String(remainder).padStart(2, '0')}`;
 }
 
-export function PhaseHeader({ phase, timing }: PhaseHeaderProps) {
+export function PhaseHeader({ phase, timing, active, phaseComplete }: PhaseHeaderProps) {
   const [now, setNow] = useState(() => Date.now());
 
   useEffect(() => {
-    if (timing.phaseEndsAt === undefined) return;
-    setNow(Date.now());
-    const timer = window.setInterval(() => setNow(Date.now()), 250);
-    return () => window.clearInterval(timer);
-  }, [phase, timing.phaseEndsAt]);
+    const deadline = timing.phaseEndsAt;
+    if (!active || phaseComplete || deadline === undefined) return;
+
+    const current = Date.now();
+    setNow(current);
+    if (current >= deadline) return;
+
+    let timer: number | undefined = window.setInterval(() => {
+      const tick = Date.now();
+      setNow(tick);
+      if (tick >= deadline && timer !== undefined) {
+        window.clearInterval(timer);
+        timer = undefined;
+      }
+    }, 250);
+
+    return () => {
+      if (timer !== undefined) window.clearInterval(timer);
+    };
+  }, [active, phase, phaseComplete, timing.phaseEndsAt]);
 
   const remainingSeconds = timing.phaseEndsAt === undefined
     ? undefined
@@ -43,9 +60,9 @@ export function PhaseHeader({ phase, timing }: PhaseHeaderProps) {
         <p>当前阶段</p>
         <h2>{PHASE_LABELS[phase]}</h2>
       </div>
-      {remainingSeconds === undefined ? (
-        <p className="phase-status">阶段状态 <strong>进行中</strong></p>
-      ) : (
+      {phaseComplete ? (
+        <p className="phase-status">阶段状态 <span>已完成</span> <strong>可继续</strong></p>
+      ) : active && remainingSeconds !== undefined ? (
         <p className="phase-clock">
           <span>剩余时间</span>
           <time
@@ -56,6 +73,8 @@ export function PhaseHeader({ phase, timing }: PhaseHeaderProps) {
             {formatRemainingTime(remainingSeconds)}
           </time>
         </p>
+      ) : (
+        <p className="phase-status">阶段状态 <strong>{active ? '进行中' : '等待中'}</strong></p>
       )}
     </header>
   );

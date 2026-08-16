@@ -92,6 +92,8 @@ test('uses real Tab, Space and Enter across named phase actions', async ({ page 
 
   await activateButton(page, /^快捷回复：/);
   await activateButton(page, '提交介绍');
+  await expect(page.getByRole('timer', { name: '剩余时间' })).toHaveCount(0);
+  await expect(page.getByText('可继续')).toBeVisible();
   await activateButton(page, '进入探测');
 
   await activateButton(page, '抽取问题');
