@@ -8,6 +8,7 @@ import { App } from './App';
 import type { StorageLike } from './data/playerDataStore';
 import { quickReplies } from './game/content';
 import { PersonaEngine, type PersonaOutput } from './game/personaEngine';
+import type { AudioEngine, AudioEvent } from './audio/audioEngine';
 
 afterEach(() => {
   cleanup();
@@ -35,6 +36,40 @@ class InspectableStorage implements StorageLike {
 class RejectingPersonaEngine extends PersonaEngine {
   override generate(): Promise<PersonaOutput> {
     return Promise.reject(new Error('persona service unavailable'));
+  }
+}
+
+class RecordingAudioEngine implements AudioEngine {
+  state = 'enabled' as const;
+  readonly played: AudioEvent[] = [];
+  readonly stopped: AudioEvent[] = [];
+
+  async play(event: AudioEvent) {
+    this.played.push(event);
+  }
+
+  setMuted() {}
+
+  stop(event: AudioEvent) {
+    this.stopped.push(event);
+  }
+
+  stopLoops() {}
+
+  async dispose() {}
+}
+
+class DeferredPersonaEngine extends PersonaEngine {
+  private resolveOutput?: (output: PersonaOutput) => void;
+
+  override generate(): Promise<PersonaOutput> {
+    return new Promise((resolve) => {
+      this.resolveOutput = resolve;
+    });
+  }
+
+  resolve() {
+    this.resolveOutput?.({ text: '完成', delayMs: 0 });
   }
 }
 
@@ -68,13 +103,38 @@ describe('App', () => {
   });
 
   it('recovers from a rejected persona response without blocking the game', async () => {
-    enterIntro(<App storage={new InspectableStorage()} personaEngine={new RejectingPersonaEngine()} />);
+    const audio = new RecordingAudioEngine();
+    enterIntro(
+      <App
+        storage={new InspectableStorage()}
+        personaEngine={new RejectingPersonaEngine()}
+        audioEngine={audio}
+      />,
+    );
     fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
     fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
 
     expect(await screen.findByText('AI 回应暂不可用，游戏仍可继续')).toBeInTheDocument();
+    expect(audio.played).toContain('ai:thinking');
+    expect(audio.stopped).toContain('ai:thinking');
     fireEvent.click(screen.getByRole('button', { name: '进入探测' }));
     expect(screen.getByRole('heading', { name: '定向探测' })).toBeInTheDocument();
+  });
+
+  it('keeps AI thinking audio active until persona generation completes', async () => {
+    const audio = new RecordingAudioEngine();
+    const persona = new DeferredPersonaEngine();
+    enterIntro(<App storage={new InspectableStorage()} personaEngine={persona} audioEngine={audio} />);
+
+    fireEvent.click(screen.getAllByRole('button', { name: /^快捷回复：/ })[0]);
+    fireEvent.click(screen.getByRole('button', { name: '提交介绍' }));
+    expect(audio.played).toContain('ai:thinking');
+    expect(audio.stopped).not.toContain('ai:thinking');
+
+    await act(async () => Promise.resolve());
+    persona.resolve();
+    expect(await screen.findByText('AI 回应已加入对话')).toBeInTheDocument();
+    expect(audio.stopped).toContain('ai:thinking');
   });
 
   it('dispatches phase deadlines and preserves current question and task replies', async () => {
@@ -163,8 +223,11 @@ describe('App', () => {
   });
 
   it('plays from declined consent through vote without writing persistent storage', () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
     const storage = new InspectableStorage();
-    render(<App storage={storage} />);
+    const audio = new RecordingAudioEngine();
+    render(<App storage={storage} audioEngine={audio} />);
 
     expect(screen.getByRole('checkbox', { name: /保存游戏进度/ })).not.toBeChecked();
     fireEvent.click(screen.getByRole('button', { name: '不同意，继续试玩' }));
@@ -205,8 +268,14 @@ describe('App', () => {
     fireEvent.click(screen.getByRole('button', { name: '进入投票' }));
 
     expect(screen.getByRole('heading', { name: '最终投票' })).toBeInTheDocument();
+    expect(audio.played).not.toContain('vote:countdown');
+    act(() => vi.advanceTimersByTime(24_999));
+    expect(audio.played).not.toContain('vote:countdown');
+    act(() => vi.advanceTimersByTime(1));
+    expect(audio.played).toContain('vote:countdown');
     fireEvent.click(screen.getAllByRole('radio', { name: /^投票给：/ })[0]);
     fireEvent.click(screen.getByRole('button', { name: '确认投票' }));
+    expect(audio.stopped).toContain('vote:countdown');
 
     expect(screen.getByRole('heading', { name: '最终投票' })).toBeInTheDocument();
     expect(screen.getByRole('status')).toHaveTextContent('投票已提交，等待揭晓');

@@ -1,22 +1,32 @@
 import { useState } from 'react';
-import { exportSession, type PlayerDataStore } from '../data/playerDataStore';
+import { exportSession, type PlayerDataStore, type StoreResult } from '../data/playerDataStore';
 import type { GameSnapshotV1 } from '../game/gameMachine';
 
 interface DataManagerProps {
   snapshot: GameSnapshotV1;
   dataStore: PlayerDataStore;
   consent: boolean;
+  persistenceResult?: StoreResult;
 }
 
-export function DataManager({ snapshot, dataStore, consent }: DataManagerProps) {
+export function DataManager({ snapshot, dataStore, consent, persistenceResult }: DataManagerProps) {
   const [inspecting, setInspecting] = useState(false);
   const [confirmingExport, setConfirmingExport] = useState(false);
   const [status, setStatus] = useState('');
+  const [deleted, setDeleted] = useState(false);
   const exported = exportSession(snapshot);
 
   function deleteData() {
-    dataStore.deleteSession();
-    setStatus('本局数据已删除。');
+    const result = dataStore.deleteSession();
+    if (result.ok && result.mode === 'persistent') {
+      setDeleted(true);
+      setStatus('本局数据已删除（设备持久数据）。');
+    } else if (result.error) {
+      setStatus('无法从设备删除持久数据；当前页面内存已清除。');
+    } else {
+      setDeleted(true);
+      setStatus('当前页面内存数据已清除。');
+    }
   }
 
   function confirmExport() {
@@ -39,9 +49,11 @@ export function DataManager({ snapshot, dataStore, consent }: DataManagerProps) 
   return (
     <section aria-labelledby="data-manager-title">
       <h3 id="data-manager-title">数据管理</h3>
-      <p>{consent
+      {deleted ? null : <p>{consent && persistenceResult?.ok && persistenceResult.mode === 'persistent'
         ? '本局数据已保存在此设备。'
-        : '本局数据仅保留在当前页面内存中，关闭页面后不会恢复。'}</p>
+        : consent
+          ? '未能保存在此设备；本局数据仅保留在当前页面内存中。'
+          : '本局数据仅保留在当前页面内存中，关闭页面后不会恢复。'}</p>}
       <button type="button" onClick={() => setInspecting((value) => !value)}>
         {inspecting ? '收起本局数据' : '查看本局数据'}
       </button>

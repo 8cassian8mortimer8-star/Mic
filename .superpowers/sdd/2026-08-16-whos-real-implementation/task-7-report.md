@@ -117,3 +117,24 @@ Constraints: exactly one opaque character; background must be one uniform #00ff0
 - 范围：仅 Task 7 组件、App/投票接线、音频、测试、本地资产与本报告；未提前实施 Task 8 完整 CSS。
 - 自审：导出在确认前不会创建 Blob URL；Web Audio 任一路径失败均不向调用方抛错；循环音效在阶段切换和销毁时停止；得分显示经过 0–100 夹取；资产均有描述性 alt 文本。
 - 关注点：主 IP 采用内置生成端意外提供的原生 alpha，原因与处理已在上节记录。
+
+## 修复轮 1/5（Important）
+
+### RED
+
+- 聚焦命令：`npm run test:run -- src/components/SettlementScreen.test.tsx src/App.test.tsx src/audio/audioEngine.test.ts`。
+- 初始结果：3 files failed，7 tests failed。
+- 失败分别确认：`AudioEngine.stop(event)` 缺失；AI 请求未播放/停止 `ai:thinking`；投票倒计时进入 vote 即启动；授权意图被误当作保存成功；删除失败仍宣称已删除；名场面卡缺少主 IP；分数只存在于 meter fallback。
+
+### 修复
+
+- App 保存会保留 `StoreResult` 并传至结算；DataManager 仅在 `mode === 'persistent' && ok` 时显示设备保存/删除成功，内存降级与删除失败使用明确提示。
+- 音频支持按事件停止；PersonaEngine 调用前播放 `ai:thinking`，完成或失败均在 `finally` 停止；`vote:countdown` 仅在截止前最后 5 秒启动，投票或超时完成立即停止。
+- MomentCard 内部固定渲染 `/assets/avatars/main-ip-huobao.webp`，alt 为“活宝乐子人名场面主形象”。
+- meter 外使用 `<strong>` 显式渲染 `${score} / 100`。
+
+### 结果
+
+- 聚焦 GREEN：3 files / 16 tests passed。
+- 新增覆盖：setItem/removeItem 异常 UI、AI thinking 成功/失败生命周期、投票倒计时启动/停止时序、命名循环停止、名场面本地 IP 与显式分数文本。
+- 自审追加 RED/GREEN：持久删除成功后旧“已保存在此设备”提示不得残留；修复后该聚焦文件 6/6 通过。删除失败时保留真实的设备残留状态，并明确提示仅当前页面内存已清除。

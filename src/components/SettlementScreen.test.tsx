@@ -25,6 +25,18 @@ class MemoryStorage implements StorageLike {
   }
 }
 
+class RejectingSetStorage extends MemoryStorage {
+  override setItem() {
+    throw new DOMException('quota exceeded', 'QuotaExceededError');
+  }
+}
+
+class RejectingRemoveStorage extends MemoryStorage {
+  override removeItem() {
+    throw new DOMException('blocked', 'SecurityError');
+  }
+}
+
 function createSettledGame(consent = true): GameMachineState {
   let game = createGame({ nickname: '小明', avatarId: 'human_1', consent, seed: 7, startedAt: 0 });
   game = {
@@ -99,6 +111,11 @@ describe('SettlementScreen', () => {
     expect(screen.getByText(/最佳伪装 AI/)).toBeInTheDocument();
     expect(screen.getByText('仅供游戏娱乐，不构成任何人格或心理判断。')).toBeInTheDocument();
     expect(screen.getByRole('figure', { name: '本局名场面' })).toHaveTextContent('今天像一杯忘了加糖的咖啡。');
+    expect(screen.getByRole('figure', { name: '本局名场面' }))
+      .toContainElement(screen.getByRole('img', { name: '活宝乐子人名场面主形象' }));
+    expect(screen.getByRole('img', { name: '活宝乐子人名场面主形象' }))
+      .toHaveAttribute('src', '/assets/avatars/main-ip-huobao.webp');
+    expect(screen.getByText('87 / 100', { selector: 'strong' })).toBeVisible();
   });
 });
 
@@ -107,14 +124,21 @@ describe('DataManager', () => {
     const storage = new MemoryStorage();
     const store = createPlayerDataStore(storage);
     const snapshot = toSnapshot(createSettledGame());
-    store.saveSession(snapshot, true);
+    const persistenceResult = store.saveSession(snapshot, true);
     const createObjectURL = vi.fn((_blob: Blob) => 'blob:session');
     const revokeObjectURL = vi.fn();
     Object.defineProperty(URL, 'createObjectURL', { configurable: true, value: createObjectURL });
     Object.defineProperty(URL, 'revokeObjectURL', { configurable: true, value: revokeObjectURL });
     vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(() => undefined);
 
-    render(<DataManager snapshot={snapshot} dataStore={store} consent />);
+    render(
+      <DataManager
+        snapshot={snapshot}
+        dataStore={store}
+        consent
+        persistenceResult={persistenceResult}
+      />,
+    );
 
     expect(screen.getByText('本局数据已保存在此设备。')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: '查看本局数据' }));
@@ -128,6 +152,7 @@ describe('DataManager', () => {
 
     fireEvent.click(screen.getByRole('button', { name: '删除本局数据' }));
     expect(screen.getByRole('status')).toHaveTextContent('本局数据已删除');
+    expect(screen.queryByText('本局数据已保存在此设备。')).not.toBeInTheDocument();
   });
 
   it('does not claim non-consented session data was saved', () => {
@@ -139,5 +164,42 @@ describe('DataManager', () => {
 
     expect(screen.queryByText(/已保存在此设备/)).not.toBeInTheDocument();
     expect(screen.getByText('本局数据仅保留在当前页面内存中，关闭页面后不会恢复。')).toBeInTheDocument();
+  });
+
+  it('reports memory fallback when a consented save fails', () => {
+    const store = createPlayerDataStore(new RejectingSetStorage());
+    const snapshot = toSnapshot(createSettledGame(true));
+    const persistenceResult = store.saveSession(snapshot, true);
+
+    render(
+      <DataManager
+        snapshot={snapshot}
+        dataStore={store}
+        consent
+        persistenceResult={persistenceResult}
+      />,
+    );
+
+    expect(screen.queryByText('本局数据已保存在此设备。')).not.toBeInTheDocument();
+    expect(screen.getByText('未能保存在此设备；本局数据仅保留在当前页面内存中。')).toBeInTheDocument();
+  });
+
+  it('reports device deletion failure instead of claiming persistent deletion', () => {
+    const store = createPlayerDataStore(new RejectingRemoveStorage());
+    const snapshot = toSnapshot(createSettledGame(true));
+    const persistenceResult = store.saveSession(snapshot, true);
+
+    render(
+      <DataManager
+        snapshot={snapshot}
+        dataStore={store}
+        consent
+        persistenceResult={persistenceResult}
+      />,
+    );
+    fireEvent.click(screen.getByRole('button', { name: '删除本局数据' }));
+
+    expect(screen.getByRole('status')).toHaveTextContent('无法从设备删除持久数据；当前页面内存已清除。');
+    expect(screen.getByRole('status')).not.toHaveTextContent(/^本局数据已删除。$/);
   });
 });

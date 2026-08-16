@@ -1,5 +1,5 @@
 import { buildPlayerProfile } from '../profile/profileEngine';
-import type { PlayerDataStore } from '../data/playerDataStore';
+import type { PlayerDataStore, StoreResult } from '../data/playerDataStore';
 import { toSnapshot, type GameMachineState } from '../game/gameMachine';
 import { DataManager } from './DataManager';
 import { MomentCard } from './MomentCard';
@@ -7,10 +7,11 @@ import { MomentCard } from './MomentCard';
 interface SettlementScreenProps {
   game: GameMachineState;
   dataStore: PlayerDataStore;
+  persistenceResult?: StoreResult;
   onRestart(): void;
 }
 
-export function SettlementScreen({ game, dataStore, onRestart }: SettlementScreenProps) {
+export function SettlementScreen({ game, dataStore, persistenceResult, onRestart }: SettlementScreenProps) {
   const score = Math.max(0, Math.min(100, game.scoreBreakdown?.total ?? game.result?.finalScore ?? game.score));
   const bestAi = game.seats.find((seat) => seat.id === game.bestDisguisedAiId);
   const profile = buildPlayerProfile({
@@ -25,9 +26,8 @@ export function SettlementScreen({ game, dataStore, onRestart }: SettlementScree
     <section aria-labelledby="settlement-title">
       <h2 id="settlement-title">本局结算</h2>
       <p>
-        <meter min={0} max={100} value={score} aria-label="本局得分" aria-valuenow={score}>
-          {score} / 100
-        </meter>
+        <meter min={0} max={100} value={score} aria-label="本局得分" aria-valuenow={score} />
+        <strong>{score} / 100</strong>
       </p>
 
       <section aria-labelledby="breakdown-title">
@@ -58,7 +58,12 @@ export function SettlementScreen({ game, dataStore, onRestart }: SettlementScree
       </section>
 
       <MomentCard game={game} />
-      <DataManager snapshot={toSnapshot(game)} dataStore={dataStore} consent={game.config.consent} />
+      <DataManager
+        snapshot={toSnapshot(game)}
+        dataStore={dataStore}
+        consent={game.config.consent}
+        persistenceResult={persistenceResult}
+      />
       <button type="button" onClick={onRestart}>再玩一局</button>
     </section>
   );

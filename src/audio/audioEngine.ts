@@ -16,6 +16,7 @@ export interface AudioEngine {
   readonly state: AudioEngineState;
   play(event: AudioEvent): Promise<void>;
   setMuted(muted: boolean): void;
+  stop(event: AudioEvent): void;
   stopLoops(): void;
   dispose(): Promise<void>;
 }
@@ -117,8 +118,15 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
   }
 
   function stopLoops() {
-    for (const handle of loops.values()) window.clearInterval(handle);
+    for (const handle of loops.values()) globalThis.clearInterval(handle);
     loops.clear();
+  }
+
+  function stop(event: AudioEvent) {
+    const handle = loops.get(event);
+    if (handle === undefined) return;
+    globalThis.clearInterval(handle);
+    loops.delete(event);
   }
 
   return {
@@ -148,6 +156,7 @@ export function createAudioEngine(options: AudioEngineOptions = {}): AudioEngine
         currentState = 'idle';
       }
     },
+    stop,
     stopLoops,
     async dispose() {
       stopLoops();

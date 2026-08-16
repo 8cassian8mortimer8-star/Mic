@@ -15,6 +15,12 @@ export function MomentCard({ game }: MomentCardProps) {
   const human = game.seats.find((seat) => seat.id === game.humanSeatId);
   return (
     <figure aria-label="本局名场面">
+      <img
+        src="/assets/avatars/main-ip-huobao.webp"
+        alt="活宝乐子人名场面主形象"
+        width="128"
+        height="128"
+      />
       <blockquote>“{selectQuote(game)}”</blockquote>
       <figcaption>—— {human?.name ?? '神秘玩家'} · 《谁是真人》本局名场面</figcaption>
     </figure>

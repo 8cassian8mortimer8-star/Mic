@@ -10,6 +10,7 @@ import { SeatLab } from './components/SeatLab';
 import { SettlementScreen } from './components/SettlementScreen';
 import {
   createPlayerDataStore,
+  type StoreResult,
   type StorageLike,
 } from './data/playerDataStore';
 import {
@@ -25,6 +26,7 @@ import { PersonaEngine } from './game/personaEngine';
 interface AppProps {
   storage?: StorageLike;
   personaEngine?: PersonaEngine;
+  audioEngine?: ReturnType<typeof createAudioEngine>;
 }
 
 function createMemoryStorage(): StorageLike {
@@ -44,25 +46,26 @@ function getSafeBrowserStorage(): StorageLike {
   }
 }
 
-export function App({ storage, personaEngine }: AppProps) {
+export function App({ storage, personaEngine, audioEngine }: AppProps) {
   const [consent, setConsent] = useState<boolean>();
   const [game, setGame] = useState<GameMachineState>();
   const [aiStatus, setAiStatus] = useState('AI 已就绪');
   const [audioMuted, setAudioMuted] = useState(false);
+  const [persistenceResult, setPersistenceResult] = useState<StoreResult>();
   const drafts = useRef<Record<string, string>>({});
   const dataStore = useMemo(
     () => createPlayerDataStore(storage ?? getSafeBrowserStorage()),
     [storage],
   );
   const engine = useMemo(() => personaEngine ?? new PersonaEngine(), [personaEngine]);
-  const audio = useMemo(() => createAudioEngine(), []);
+  const audio = useMemo(() => audioEngine ?? createAudioEngine(), [audioEngine]);
 
   useEffect(() => () => {
     void audio.dispose();
   }, [audio]);
 
   useEffect(() => {
-    if (game) dataStore.saveSession(toSnapshot(game), game.config.consent);
+    if (game) setPersistenceResult(dataStore.saveSession(toSnapshot(game), game.config.consent));
   }, [dataStore, game]);
 
   useEffect(() => {
@@ -89,13 +92,28 @@ export function App({ storage, personaEngine }: AppProps) {
     audio.stopLoops();
     if (!game) return;
     if (game.phase === 'lobby') void audio.play('seat:occupied');
-    if (game.phase === 'vote') void audio.play('vote:countdown');
     if (game.phase === 'settlement') {
       void audio.play('settlement:result');
       void audio.play('momentcard:generated');
     }
     return () => audio.stopLoops();
   }, [audio, game?.phase]);
+
+  const voteDeadline = game?.phase === 'vote' ? game.timing.phaseEndsAt : undefined;
+  const voteComplete = game?.phase === 'vote'
+    ? game.votes[game.humanSeatId] !== undefined
+    : false;
+
+  useEffect(() => {
+    if (voteDeadline === undefined || voteComplete) return;
+    const timer = window.setTimeout(() => {
+      void audio.play('vote:countdown');
+    }, Math.max(0, voteDeadline - Date.now() - 5_000));
+    return () => {
+      window.clearTimeout(timer);
+      audio.stop('vote:countdown');
+    };
+  }, [audio, voteComplete, voteDeadline]);
 
   function joinGame(setup: PlayerSetup) {
     setGame(createGame({
@@ -110,6 +128,7 @@ export function App({ storage, personaEngine }: AppProps) {
     if (!aiSeat?.persona) return;
 
     setAiStatus('AI 正在组织回应…');
+    await audio.play('ai:thinking');
     try {
       await engine.generate({
         personaId: aiSeat.persona.id,
@@ -121,11 +140,16 @@ export function App({ storage, personaEngine }: AppProps) {
       setAiStatus('AI 回应已加入对话');
     } catch {
       setAiStatus('AI 回应暂不可用，游戏仍可继续');
+    } finally {
+      audio.stop('ai:thinking');
     }
   }
 
   function dispatch(action: GameMachineAction) {
     if (!game) return;
+    if (action.type === 'CAST_VOTE' || (action.type === 'TIMEOUT' && game.phase === 'vote')) {
+      audio.stop('vote:countdown');
+    }
     const next = gameReducer(game, action);
     const addedAiMessage = next.messages.slice(game.messages.length)
       .some((message) => message.seatId !== next.humanSeatId);
@@ -170,7 +194,12 @@ export function App({ storage, personaEngine }: AppProps) {
               onComplete={() => dispatch({ type: 'ADVANCE' })}
             />
           ) : game.phase === 'settlement' ? (
-            <SettlementScreen game={game} dataStore={dataStore} onRestart={() => dispatch({ type: 'RESET' })} />
+            <SettlementScreen
+              game={game}
+              dataStore={dataStore}
+              persistenceResult={persistenceResult}
+              onRestart={() => dispatch({ type: 'RESET' })}
+            />
           ) : (
             <>
               <SeatLab
