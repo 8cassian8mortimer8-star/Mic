@@ -608,3 +608,99 @@ pre {
   white-space: nowrap;
   border: 0;
 }
+
+/* --- 3D 酒馆视图（feature/ui-ux-redesign） --- */
+.tavern-view {
+  position: relative;
+  width: 100%;
+  height: min(72vh, 660px);
+  min-height: 360px;
+  border-radius: 12px;
+  overflow: hidden;
+  background: #0b0f1a;
+}
+.tavern-view canvas {
+  display: block;
+}
+
+.tavern-hud {
+  position: absolute;
+  inset: 0;
+  pointer-events: none; /* 不遮挡 3D 交互，子元素按需开启 */
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 12px;
+}
+.tavern-hud__turn {
+  align-self: center;
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 6px 14px;
+  background: rgba(16, 23, 40, 0.72);
+  border: 1px solid #2a3b5c;
+  border-radius: 999px;
+  backdrop-filter: blur(6px);
+}
+.tavern-hud__phase {
+  color: #f4ead8;
+  font-weight: 600;
+}
+.tavern-hud__cue {
+  color: #ffb454;
+  font-weight: 700;
+}
+.tavern-hud__toggle {
+  pointer-events: auto;
+  align-self: flex-end;
+  padding: 6px 10px;
+  background: rgba(16, 23, 40, 0.72);
+  color: #8aa3c8;
+  border: 1px solid #2a3b5c;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.tavern-hud__toggle:hover {
+  color: #36f5e4;
+  border-color: #36f5e4;
+}
+
+/* 席位全息名牌（由 drei Html 注入世界空间） */
+.seat-label {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  padding: 4px 10px;
+  background: rgba(11, 15, 26, 0.7);
+  border: 1px solid #8aa3c8;
+  border-radius: 8px;
+  white-space: nowrap;
+  backdrop-filter: blur(4px);
+}
+.seat-label__name {
+  color: #f4ead8;
+  font-size: 13px;
+  font-weight: 600;
+}
+.seat-label__status {
+  font-size: 11px;
+  font-weight: 700;
+}
+
+/* 2D / 3D 视图切换 */
+.view-toggle {
+  padding: 6px 12px;
+  background: rgba(16, 23, 40, 0.72);
+  color: #8aa3c8;
+  border: 1px solid #2a3b5c;
+  border-radius: 8px;
+  cursor: pointer;
+  font-size: 13px;
+}
+.view-toggle[aria-pressed='true'] {
+  color: #36f5e4;
+  border-color: #36f5e4;
+}
