@@ -31,6 +31,11 @@ function clamp(value: number, minimum: number, maximum: number): number {
   return Math.min(maximum, Math.max(minimum, Number.isFinite(value) ? value : minimum));
 }
 
+function nonNegativeInteger(value: number | undefined): number {
+  if (typeof value !== 'number' || !Number.isFinite(value)) return 0;
+  return Math.max(0, Math.trunc(value));
+}
+
 function average(values: readonly number[]): number {
   if (values.length === 0) {
     return 0;
@@ -88,8 +93,8 @@ export function buildPlayerProfile(session: ProfileSession): PlayerProfile {
     ? aiSeats.filter((seat) => session.state.votes[seat.id] === humanSeat.id).length
     : 0;
   const suspicionTendency = aiSeats.length === 0 ? 0 : Math.round(aiVotesForHuman / aiSeats.length * 100);
-  const revisions = Math.max(0, Math.trunc(session.tagRevisionCount ?? 0));
-  const recognitionTotal = Math.max(0, Math.trunc(session.aiRecognition?.total ?? 0));
+  const revisions = nonNegativeInteger(session.tagRevisionCount);
+  const recognitionTotal = nonNegativeInteger(session.aiRecognition?.total);
   const recognitionCorrect = clamp(Math.trunc(session.aiRecognition?.correct ?? 0), 0, recognitionTotal);
   const aiRecognition = recognitionTotal === 0 ? 0 : Math.round(recognitionCorrect / recognitionTotal * 100);
 

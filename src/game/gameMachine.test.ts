@@ -331,6 +331,21 @@ describe('game machine', () => {
     expect(state.actions.at(-1)).toMatchObject({ type: 'ADVANCE', atMs: 125 });
   });
 
+  it('normalizes an accepted action timestamp that moves backwards', () => {
+    const initial = createLobby();
+    const intro = gameReducer(initial, { type: 'ADVANCE', at: initial.startedAt + 125 });
+    const submitted = gameReducer(intro, {
+      type: 'SUBMIT_INTRO',
+      text: 'clock changes must not rewind the game log',
+      at: initial.startedAt + 100,
+    });
+
+    expect(submitted.actions.at(-1)).toMatchObject({ type: 'SUBMIT_INTRO', atMs: 125 });
+    expect(submitted.timing.elapsedMs).toBe(125);
+    expect(submitted.messages.find((message) => message.seatId === submitted.humanSeatId)?.createdAt)
+      .toBe(initial.startedAt + 125);
+  });
+
   it('round-trips a versioned snapshot without retaining runtime timer handles', () => {
     const state = answerProbe(playToQuestionOne());
     state.runtime = { timerHandle: setTimeout(() => undefined, 60_000) };

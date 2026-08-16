@@ -100,7 +100,8 @@ function actionTime(state: GameMachineState, action: TimedAction): number {
   if (!Number.isFinite(candidate)) {
     throw new Error('Action timestamp must be finite');
   }
-  return Math.max(state.startedAt, candidate);
+  const latestAcceptedAt = state.startedAt + (state.actions.at(-1)?.atMs ?? 0);
+  return Math.max(state.startedAt, latestAcceptedAt, candidate);
 }
 
 function appendEvent(

@@ -1,3 +1,7 @@
-import { defineConfig } from 'vite';
+import { configDefaults, defineConfig } from 'vitest/config';
 
-export default defineConfig({});
+export default defineConfig({
+  test: {
+    exclude: [...configDefaults.exclude, 'e2e/**'],
+  },
+});
