@@ -197,7 +197,7 @@ export function App({ storage, personaEngine, audioEngine }: AppProps) {
       {consent !== undefined && !game ? <LobbyScreen onJoin={joinGame} /> : null}
       {game ? (
         <div className="game-stage">
-          <PhaseHeader phase={game.phase} />
+          <PhaseHeader phase={game.phase} timing={game.timing} />
           {game.phase === 'reveal' ? (
             <RevealStage
               seats={game.seats}

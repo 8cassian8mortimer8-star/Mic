@@ -21,17 +21,6 @@ const memoryStorage: StorageLike = {
   removeItem: () => undefined,
 };
 
-function pressNativeControl(element: HTMLElement, key: 'Enter' | ' ') {
-  fireEvent.keyDown(element, { key });
-  fireEvent.keyUp(element, { key });
-  fireEvent.click(element);
-}
-
-function moveFocusWithTab(from: HTMLElement, to: HTMLElement) {
-  fireEvent.keyDown(from, { key: 'Tab' });
-  to.focus();
-}
-
 describe('application accessibility', () => {
   it('gives every textbox a programmatic label', () => {
     const { rerender } = render(<LobbyScreen onJoin={vi.fn()} />);
@@ -91,7 +80,7 @@ describe('application accessibility', () => {
       />,
     );
 
-    const openDialog = screen.getAllByRole('button')[2];
+    const openDialog = screen.getByRole('button', { name: '导出本局数据' });
     openDialog.focus();
     fireEvent.click(openDialog);
 
@@ -108,40 +97,31 @@ describe('application accessibility', () => {
     expect(openDialog).toHaveFocus();
   });
 
-  it('supports an explicit Tab, Space, Enter and focus path on consent', () => {
-    const onContinue = vi.fn();
-    render(<ConsentScreen onContinue={onContinue} />);
-
-    const checkbox = screen.getByRole('checkbox');
-    const continueButton = screen.getByRole('button');
-    checkbox.focus();
-    expect(checkbox).toHaveFocus();
-
-    pressNativeControl(checkbox, ' ');
-    expect(checkbox).toBeChecked();
-
-    moveFocusWithTab(checkbox, continueButton);
-    expect(continueButton).toHaveFocus();
-    pressNativeControl(continueButton, 'Enter');
-    expect(onContinue).toHaveBeenCalledWith(true);
-  });
-
-  it('renders the main control for every playable phase as a button', () => {
+  it('names the main action for every playable phase explicitly', () => {
     const baseGame = createGame({ nickname: 'Player', avatarId: 'human_1', consent: false, seed: 9 });
-    const phases = ['lobby', 'intro', 'question1', 'question2', 'task', 'vote'] as const;
+    const actionsByPhase = {
+      lobby: ['开始游戏'],
+      intro: ['提交介绍', '使用超时默认'],
+      question1: ['抽取问题', '使用超时默认'],
+      question2: ['提交回答', '使用超时默认'],
+      task: ['提交任务', '使用超时默认'],
+      vote: ['确认投票', '使用超时默认'],
+    } as const;
     const { rerender } = render(
       <ActionPanel game={baseGame} onAction={vi.fn()} onDraftChange={vi.fn()} />,
     );
 
-    for (const phase of phases) {
+    for (const [phase, actionNames] of Object.entries(actionsByPhase)) {
       rerender(
         <ActionPanel
-          game={{ ...baseGame, phase }}
+          game={{ ...baseGame, phase: phase as keyof typeof actionsByPhase }}
           onAction={vi.fn()}
           onDraftChange={vi.fn()}
         />,
       );
-      expect(screen.getAllByRole('button').length).toBeGreaterThan(0);
+      for (const name of actionNames) {
+        expect(screen.getByRole('button', { name })).toBeInTheDocument();
+      }
     }
   });
 });

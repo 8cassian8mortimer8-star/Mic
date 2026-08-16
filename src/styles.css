@@ -1,16 +1,16 @@
 :root {
   color-scheme: dark;
-  --color-canvas: #050910;
-  --color-surface: #0b1622;
-  --color-panel: #102536;
-  --color-text: #eef7f8;
-  --color-muted: #a8bdc4;
-  --color-accent: #3ef2dc;
-  --color-alert: #ffcb66;
+  --color-bg: #0d1117;
+  --color-panel: #161b22;
+  --color-ink: #e6edf3;
+  --color-dim: #8b949e;
+  --color-accent: #ff5c7a;
+  --color-accent2: #4ecdc4;
+  --color-gold: #ffc857;
   --typewriter-delay: 35ms;
   font-family: "IBM Plex Mono", "SFMono-Regular", Consolas, monospace;
-  color: var(--color-text);
-  background: var(--color-canvas);
+  color: var(--color-ink);
+  background: var(--color-bg);
   font-synthesis: none;
 }
 
@@ -21,7 +21,7 @@
 html {
   min-width: 20rem;
   min-height: 100%;
-  background: var(--color-canvas);
+  background: var(--color-bg);
   scroll-behavior: smooth;
 }
 
@@ -29,8 +29,8 @@ body {
   min-width: 20rem;
   min-height: 100vh;
   margin: 0;
-  background-color: var(--color-canvas);
-  color: var(--color-text);
+  background-color: var(--color-bg);
+  color: var(--color-ink);
   line-height: 1.5;
 }
 
@@ -44,7 +44,7 @@ button,
 input,
 textarea,
 fieldset {
-  border-color: var(--color-muted);
+  border-color: var(--color-dim);
 }
 
 button,
@@ -58,7 +58,7 @@ textarea {
 button {
   min-height: 2.75rem;
   padding: 0.5rem 0.75rem;
-  color: var(--color-canvas);
+  color: var(--color-bg);
   font-weight: 700;
   letter-spacing: 0.02em;
   background: var(--color-accent);
@@ -67,8 +67,8 @@ button {
 }
 
 button:hover:not(:disabled) {
-  color: var(--color-text);
-  background: var(--color-surface);
+  color: var(--color-ink);
+  background: var(--color-bg);
   transform: translateY(-2px);
 }
 
@@ -77,24 +77,24 @@ button[aria-pressed="true"]::before {
 }
 
 button:disabled {
-  color: var(--color-muted);
-  background: var(--color-surface);
+  color: var(--color-dim);
+  background: var(--color-bg);
   cursor: not-allowed;
   opacity: 0.72;
 }
 
 :where(button, input, textarea, [tabindex]):focus-visible {
-  outline: 3px solid var(--color-accent);
+  outline: 3px solid var(--color-accent2);
   outline-offset: 4px;
-  box-shadow: 0 0 0 2px var(--color-canvas);
+  box-shadow: 0 0 0 2px var(--color-bg);
 }
 
 input,
 textarea {
   width: 100%;
   padding: 0.75rem;
-  color: var(--color-text);
-  background: var(--color-surface);
+  color: var(--color-ink);
+  background: var(--color-bg);
 }
 
 input[type="checkbox"],
@@ -122,7 +122,7 @@ fieldset {
 
 legend {
   padding: 0 0.25rem;
-  color: var(--color-accent);
+  color: var(--color-accent2);
   font-weight: 700;
 }
 
@@ -184,9 +184,9 @@ pre {
   max-height: 24rem;
   overflow: auto;
   padding: 0.75rem;
-  color: var(--color-muted);
-  background: var(--color-canvas);
-  border: 1px solid var(--color-muted);
+  color: var(--color-dim);
+  background: var(--color-bg);
+  border: 1px solid var(--color-dim);
   border-radius: 8px;
   white-space: pre-wrap;
   overflow-wrap: anywhere;
@@ -206,7 +206,7 @@ pre {
   gap: 1rem;
   margin-bottom: 1rem;
   padding-bottom: 1rem;
-  border-bottom: 1px solid var(--color-accent);
+  border-bottom: 1px solid var(--color-accent2);
 }
 
 .app-masthead img {
@@ -217,22 +217,22 @@ pre {
 
 .eyebrow {
   margin-bottom: 0.25rem;
-  color: var(--color-accent);
+  color: var(--color-accent2);
   font-size: 0.75rem;
   font-weight: 700;
   letter-spacing: 0.12em;
 }
 
 .mute-control {
-  color: var(--color-text);
-  background: var(--color-surface);
+  color: var(--color-ink);
+  background: var(--color-bg);
 }
 
 .panel,
 .entry-panel {
   padding: 0.75rem;
   background: var(--color-panel);
-  border: 1px solid var(--color-muted);
+  border: 1px solid var(--color-dim);
   border-radius: 12px;
 }
 
@@ -275,7 +275,7 @@ pre {
   justify-content: space-between;
   gap: 1rem;
   padding: 0.75rem 0;
-  border-bottom: 1px solid var(--color-muted);
+  border-bottom: 1px solid var(--color-dim);
   font-variant-numeric: tabular-nums;
 }
 
@@ -285,7 +285,22 @@ pre {
 }
 
 .phase-header p {
-  color: var(--color-muted);
+  color: var(--color-dim);
+}
+
+.phase-clock {
+  display: grid;
+  gap: 0.25rem;
+  text-align: right;
+}
+
+.phase-clock time,
+.phase-status strong {
+  color: var(--color-accent2);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  font-variant-numeric: tabular-nums;
 }
 
 .seat-lab {
@@ -307,8 +322,8 @@ pre {
   align-items: center;
   min-height: 4rem;
   padding: 0.5rem;
-  background: var(--color-surface);
-  border: 1px solid var(--color-muted);
+  background: var(--color-bg);
+  border: 1px solid var(--color-dim);
   border-radius: 8px;
 }
 
@@ -320,12 +335,12 @@ pre {
 }
 
 .seat-list li[aria-current="true"] {
-  border: 2px solid var(--color-alert);
+  border: 2px solid var(--color-gold);
 }
 
 .seat-list li[aria-current="true"]::after {
   content: "TARGET LOCKED";
-  color: var(--color-alert);
+  color: var(--color-gold);
   font-size: 0.625rem;
   font-weight: 700;
   letter-spacing: 0.08em;
@@ -337,13 +352,13 @@ pre {
 }
 
 .dialogue-stage > p[aria-live="polite"] {
-  color: var(--color-muted);
+  color: var(--color-dim);
   font-variant-numeric: tabular-nums;
 }
 
 .dialogue-stage > p[aria-live="polite"]::before {
   content: "SCAN / ";
-  color: var(--color-accent);
+  color: var(--color-accent2);
   font-weight: 700;
   animation: scan-pulse 1.2s steps(2, end) infinite;
 }
@@ -353,8 +368,8 @@ pre {
   max-height: 56vh;
   overflow: auto;
   padding: 0.75rem;
-  background: var(--color-surface);
-  border-left: 4px solid var(--color-accent);
+  background: var(--color-bg);
+  border-left: 4px solid var(--color-accent2);
 }
 
 .dialogue-list {
@@ -370,13 +385,13 @@ pre {
   max-width: 88%;
   padding: 0.75rem;
   background: var(--color-panel);
-  border: 1px solid var(--color-muted);
+  border: 1px solid var(--color-dim);
   border-radius: 4px 12px 12px;
   animation: message-in calc(var(--typewriter-delay) * 8) steps(8, end) both;
 }
 
 .dialogue-list strong {
-  color: var(--color-accent);
+  color: var(--color-accent2);
 }
 
 .action-panel {
@@ -405,7 +420,7 @@ pre {
 .reveal-card {
   min-height: 12rem;
   padding: 1rem;
-  background: var(--color-surface);
+  background: var(--color-bg);
   border: 1px solid var(--color-accent);
   border-radius: 12px;
   transform-style: preserve-3d;
@@ -415,7 +430,7 @@ pre {
 .reveal-card strong {
   display: block;
   margin-top: 0.5rem;
-  color: var(--color-alert);
+  color: var(--color-gold);
 }
 
 .settlement-screen {
@@ -450,7 +465,7 @@ pre {
   background: var(--color-panel);
   border: 2px solid var(--color-accent);
   border-radius: 12px;
-  box-shadow: 0 0 0 100vmax var(--color-canvas);
+  box-shadow: 0 0 0 100vmax var(--color-bg);
 }
 
 @keyframes scan-pulse {
@@ -481,7 +496,7 @@ pre {
   }
 }
 
-@media (max-width: 760px) {
+@media (max-width: 903px) {
   .app-shell {
     padding: 0.75rem;
   }
@@ -545,7 +560,7 @@ pre {
     bottom: 0;
     max-height: 52vh;
     overflow-y: auto;
-    border-color: var(--color-accent);
+    border-color: var(--color-accent2);
   }
 
   .settlement-screen {
