@@ -92,6 +92,14 @@ describe('game machine', () => {
     state = gameReducer(state, { type: 'SUBMIT_INTRO', text: 'hello everyone', at: state.startedAt + 10 });
     expect(state.messages).toHaveLength(6);
     expect(state.messages.filter((message) => message.seatId === state.humanSeatId)).toHaveLength(1);
+    const introAiAuthors = state.messages
+      .filter((message) => message.seatId !== state.humanSeatId)
+      .map((message) => message.seatId);
+    expect(introAiAuthors).toHaveLength(5);
+    expect(new Set(introAiAuthors)).toHaveLength(5);
+    expect([...introAiAuthors].sort()).toEqual(
+      state.seats.filter((seat) => !seat.isHuman).map((seat) => seat.id).sort(),
+    );
 
     state = advance(state, 20);
     expect(state.phase).toBe('question1');
@@ -102,10 +110,13 @@ describe('game machine', () => {
     expect(probeMessages[0].seatId).toBe(state.selectedTargetSeatId);
     expect(probeMessages.some((message) => message.seatId === state.humanSeatId)).toBe(false);
 
+    const beforeQuestionMessages = state.messages.length;
     state = advance(state, 70);
     expect(state.phase).toBe('question2');
     expect(state.questionerSeatId).toBeTruthy();
-    expect(state.messages.at(-1)?.seatId).toBe(state.questionerSeatId);
+    const questionMessages = state.messages.slice(beforeQuestionMessages);
+    expect(questionMessages).toHaveLength(1);
+    expect(questionMessages[0].seatId).toBe(state.questionerSeatId);
     state = gameReducer(state, { type: 'SUBMIT_PLAYER_RESPONSE', text: 'my response', at: state.startedAt + 80 });
     expect(state.messages.at(-1)?.seatId).toBe(state.humanSeatId);
 
@@ -170,16 +181,48 @@ describe('game machine', () => {
       .toBe(first.offeredProbeIds[1]);
   });
 
-  it('selects and persists a seeded questioner independently from the probe target', () => {
+  it('selects and persists a seeded questioner independently from all five AI seats', () => {
     const sameSeedA = playToQuestionTwo(23);
     const sameSeedB = playToQuestionTwo(23);
-    const questioners = new Set(Array.from({ length: 12 }, (_, seed) => playToQuestionTwo(seed + 1).questionerSeatId));
+    const targetCanAsk = playToQuestionTwo(1);
+    const differentQuestioner = playToQuestionTwo(2);
 
     expect(sameSeedA.questionerSeatId).toBe(sameSeedB.questionerSeatId);
-    expect(sameSeedA.questionerSeatId).not.toBe(sameSeedA.selectedTargetSeatId);
     expect(sameSeedA.seats.find((seat) => seat.id === sameSeedA.questionerSeatId)?.isHuman).toBe(false);
-    expect(questioners.size).toBeGreaterThan(1);
+    expect(targetCanAsk.questionerSeatId).toBe(targetCanAsk.selectedTargetSeatId);
+    expect(differentQuestioner.questionerSeatId).not.toBe(targetCanAsk.questionerSeatId);
     expect(restoreSnapshot(toSnapshot(sameSeedA)).questionerSeatId).toBe(sameSeedA.questionerSeatId);
+  });
+
+  it('rejects ADVANCE without mutation whenever the current phase prerequisite is incomplete', () => {
+    const lobby = createLobby();
+    const unreadySeats = lobby.seats.map(
+      (seat, index) => index === 0 ? { ...seat, isReady: false } : seat,
+    ) as GameMachineState['seats'];
+    const intro = advance(lobby);
+    const question1 = playToQuestionOne();
+    const question2 = playToQuestionTwo();
+    const task = playToTask();
+    const vote = playToVote();
+    const voted = gameReducer(vote, { type: 'CAST_VOTE', seatId: aiSeatIndex(vote) });
+    const reveal = advance(voted, 130);
+    const settlement = advance(reveal, 140);
+    const incompleteStates: GameMachineState[] = [
+      { ...lobby, seats: unreadySeats },
+      intro,
+      question1,
+      question2,
+      task,
+      vote,
+      { ...reveal, result: undefined },
+      settlement,
+    ];
+
+    for (const state of incompleteStates) {
+      const before = structuredClone(state);
+      expect(() => gameReducer(state, { type: 'ADVANCE' })).toThrow(/cannot advance/i);
+      expect(state).toEqual(before);
+    }
   });
 
   it('interprets numeric seatId strictly as a zero-based integer from 0 through 5', () => {
@@ -307,6 +350,20 @@ describe('game machine', () => {
       offeredProbeIds: state.offeredProbeIds,
     });
     expect(restored).not.toHaveProperty('runtime');
+  });
+
+  it('normalizes legacy V1 snapshots that predate offeredProbeIds', () => {
+    const legacySnapshot = structuredClone(toSnapshot(playToQuestionOne()));
+    delete (legacySnapshot.state as { offeredProbeIds?: string[] }).offeredProbeIds;
+
+    const restored = restoreSnapshot(legacySnapshot);
+    expect(restored.offeredProbeIds).toEqual([]);
+    expect(() => gameReducer(restored, { type: 'SELECT_PROBE', probeId: probes[0].id })).toThrow(/offered probe/i);
+
+    const timedOut = gameReducer(restored, { type: 'TIMEOUT' });
+    expect(timedOut.offeredProbeIds).toHaveLength(3);
+    expect(timedOut.selectedProbeId).toBe(timedOut.offeredProbeIds[0]);
+    expect(canAdvance(timedOut)).toBe(true);
   });
 
   it('restores through the reducer and reset starts a fresh lobby with the same config', () => {

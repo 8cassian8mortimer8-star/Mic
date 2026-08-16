@@ -398,9 +398,7 @@ function advanceState(state: GameMachineState, at: number): GameMachineState {
   let next = enterPhase(state, phase, at);
 
   if (phase === 'question2') {
-    const eligibleQuestioners = next.seats.filter(
-      (seat) => !seat.isHuman && seat.id !== next.selectedTargetSeatId,
-    );
+    const eligibleQuestioners = next.seats.filter((seat) => !seat.isHuman);
     const questioner = selectDeterministic(eligibleQuestioners, next, 'questioner');
     next = { ...next, questionerSeatId: questioner.id };
     const output = personaOutput(next, questioner, 'question2');
@@ -548,5 +546,9 @@ export function restoreSnapshot(snapshot: GameSnapshotV1): GameMachineState {
   if (!PHASES.includes(snapshot.state.phase) || snapshot.state.seats.length !== 6) {
     throw new Error('Invalid game snapshot');
   }
-  return structuredClone(snapshot.state) as GameMachineState;
+  const restored = structuredClone(snapshot.state) as GameMachineState;
+  return {
+    ...restored,
+    offeredProbeIds: Array.isArray(restored.offeredProbeIds) ? [...restored.offeredProbeIds] : [],
+  };
 }
