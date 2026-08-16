@@ -28,8 +28,10 @@ export interface GameMachineState extends GameState {
   humanSeatId: string;
   config: Omit<GameConfig, 'startedAt'>;
   actions: MachineEvent[];
+  offeredProbeIds: string[];
   selectedProbeId?: string;
   selectedTargetSeatId?: string;
+  questionerSeatId?: string;
   selectedTag?: string;
   selectedTaskId?: string;
   submissions: Partial<Record<'intro' | 'probe' | 'question' | 'task', string>>;
@@ -54,12 +56,12 @@ export type GameMachineAction =
   | ({ type: 'SUBMIT_INTRO'; text: string } & TimedAction)
   | ({ type: 'DRAW_PROBE' } & TimedAction)
   | ({ type: 'SELECT_PROBE'; probeId: string } & TimedAction)
-  | ({ type: 'SELECT_TARGET'; seatId: string | number } & TimedAction)
-  | ({ type: 'SUBMIT_PROBE_ANSWER'; text: string } & TimedAction)
+  | ({ type: 'SELECT_TARGET'; seatId: number } & TimedAction)
+  | ({ type: 'SUBMIT_PROBE_ANSWER' } & TimedAction)
   | ({ type: 'SELECT_TAG'; tag: string } & TimedAction)
   | ({ type: 'SUBMIT_PLAYER_RESPONSE'; text: string } & TimedAction)
   | ({ type: 'SUBMIT_TASK'; text: string } & TimedAction)
-  | ({ type: 'CAST_VOTE'; seatId: string | number } & TimedAction)
+  | ({ type: 'CAST_VOTE'; seatId: number } & TimedAction)
   | ({ type: 'TIMEOUT' } & TimedAction)
   | ({ type: 'RESET' } & TimedAction)
   | { type: 'RESTORE'; snapshot: GameSnapshotV1 };
@@ -169,6 +171,7 @@ export function createGame(config: GameConfig): GameMachineState {
     humanSeatId,
     config: normalizedConfig,
     actions: [],
+    offeredProbeIds: [],
     submissions: {},
     suspicion: initialSuspicion(seats, normalizedConfig.seed),
     decisionTimesMs: [],
@@ -291,16 +294,50 @@ function selectDeterministic<T extends { id: string }>(
   return values[Math.floor(random() * values.length)];
 }
 
-function resolveSeatId(state: GameMachineState, seatId: string | number): string {
-  if (typeof seatId === 'number') {
-    const indexedSeat = state.seats[seatId] ?? state.seats[seatId - 1];
-    if (!indexedSeat) throw new Error(`Unknown seat: ${seatId}`);
-    return indexedSeat.id;
+function sampleDeterministic<T extends { id: string }>(
+  values: readonly T[],
+  count: number,
+  state: GameMachineState,
+  salt: string,
+): T[] {
+  const random = createSeededRandom(saltSeed(state.randomSeed, salt, String(state.actions.length)));
+  const shuffled = [...values];
+  for (let index = shuffled.length - 1; index > 0; index -= 1) {
+    const swapIndex = Math.floor(random() * (index + 1));
+    [shuffled[index], shuffled[swapIndex]] = [shuffled[swapIndex], shuffled[index]];
   }
-  if (!state.seats.some((seat) => seat.id === seatId)) {
-    throw new Error(`Unknown seat: ${seatId}`);
+  return shuffled.slice(0, count);
+}
+
+function resolveSeatId(state: GameMachineState, seatId: number): string {
+  if (typeof seatId !== 'number' || !Number.isInteger(seatId) || seatId < 0 || seatId > 5) {
+    throw new Error('seatId must be an integer from 0 through 5');
   }
-  return seatId;
+  return state.seats[seatId].id;
+}
+
+function answerSelectedProbe(state: GameMachineState, at: number): GameMachineState {
+  if (!state.selectedProbeId || !state.selectedTargetSeatId) {
+    throw new Error('Select a probe and target before answering');
+  }
+  if (state.submissions.probe !== undefined) {
+    throw new Error('probe has already been submitted');
+  }
+  const target = state.seats.find((seat) => seat.id === state.selectedTargetSeatId);
+  if (!target?.persona || target.isHuman) {
+    throw new Error('Probe target must be an AI seat');
+  }
+  const output = personaOutput(state, target, 'question1');
+  const withAnswer = addMessage(state, target.id, output.text, at + output.delayMs);
+  return {
+    ...withAnswer,
+    submissions: { ...withAnswer.submissions, probe: output.text },
+    suspicion: {
+      ...withAnswer.suspicion,
+      [target.id]: (withAnswer.suspicion[target.id] ?? 0)
+        + scoreSuspicion({ responseMs: output.delayMs, text: output.text }),
+    },
+  };
 }
 
 function createAiVotes(state: GameMachineState): Record<string, string> {
@@ -361,7 +398,11 @@ function advanceState(state: GameMachineState, at: number): GameMachineState {
   let next = enterPhase(state, phase, at);
 
   if (phase === 'question2') {
-    const questioner = next.seats.find((seat) => seat.id === next.selectedTargetSeatId)!;
+    const eligibleQuestioners = next.seats.filter(
+      (seat) => !seat.isHuman && seat.id !== next.selectedTargetSeatId,
+    );
+    const questioner = selectDeterministic(eligibleQuestioners, next, 'questioner');
+    next = { ...next, questionerSeatId: questioner.id };
     const output = personaOutput(next, questioner, 'question2');
     next = addMessage(next, questioner.id, output.text, at + output.delayMs);
   } else if (phase === 'task') {
@@ -390,13 +431,13 @@ function timeoutState(state: GameMachineState, at: number): GameMachineState {
       ).text, at), 'intro', at);
     case 'question1': {
       let next = state;
-      if (!next.selectedProbeId) next = { ...next, selectedProbeId: selectDeterministic(probes, next, 'timeout-probe').id };
+      if (next.offeredProbeIds.length === 0) {
+        next = { ...next, offeredProbeIds: sampleDeterministic(probes, 3, next, 'timeout-probes').map((probe) => probe.id) };
+      }
+      if (!next.selectedProbeId) next = { ...next, selectedProbeId: next.offeredProbeIds[0] };
       if (!next.selectedTargetSeatId) next = { ...next, selectedTargetSeatId: next.seats.find((seat) => !seat.isHuman)!.id };
       if (next.submissions.probe === undefined) {
-        const reply = selectDeterministic(
-          quickReplies.question.map((text, index) => ({ id: String(index), text })), next, 'timeout-probe-reply',
-        ).text;
-        next = attachAiMessages(submitHuman(next, 'probe', reply, at), 'question1', at);
+        next = answerSelectedProbe(next, at);
       }
       return { ...next, selectedTag: next.selectedTag ?? 'neutral', tags: next.tags.includes('neutral') ? next.tags : [...next.tags, 'neutral'] };
     }
@@ -432,11 +473,17 @@ export function gameReducer(state: GameMachineState, action: GameMachineAction):
       break;
     case 'DRAW_PROBE':
       assertPhase(state, 'question1', action.type);
-      next = { ...state, selectedProbeId: selectDeterministic(probes, state, 'probe').id };
+      next = {
+        ...state,
+        offeredProbeIds: sampleDeterministic(probes, 3, state, 'probes').map((probe) => probe.id),
+        selectedProbeId: undefined,
+      };
       break;
     case 'SELECT_PROBE':
       assertPhase(state, 'question1', action.type);
-      if (!probes.some((probe) => probe.id === action.probeId)) throw new Error(`Unknown probe: ${action.probeId}`);
+      if (!state.offeredProbeIds.includes(action.probeId)) {
+        throw new Error(`Probe ${action.probeId} is not an offered probe`);
+      }
       next = { ...state, selectedProbeId: action.probeId };
       break;
     case 'SELECT_TARGET': {
@@ -448,8 +495,7 @@ export function gameReducer(state: GameMachineState, action: GameMachineAction):
     }
     case 'SUBMIT_PROBE_ANSWER':
       assertPhase(state, 'question1', action.type);
-      if (!state.selectedProbeId || !state.selectedTargetSeatId) throw new Error('Select a probe and target before answering');
-      next = attachAiMessages(submitHuman(state, 'probe', action.text, at), 'question1', at);
+      next = answerSelectedProbe(state, at);
       break;
     case 'SELECT_TAG': {
       assertPhase(state, 'question1', action.type);
